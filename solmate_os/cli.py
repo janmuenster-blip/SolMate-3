@@ -16,7 +16,7 @@ from aiohttp import web
 
 from .backend import SolMateBackend
 from .client import SolMateClient, SolMateError, TokenStore
-from .config import Config, HomeDevice
+from .config import Config, HomeDevice, load_env_file
 from .controller import Controller
 from .ecoflow import EcoFlowClient, SimulatedStream
 from .home import HomeService, parse_device
@@ -175,35 +175,6 @@ def explain(exc: BaseException, cfg: Config) -> str:
     if isinstance(exc, SolMateError):
         return f"SolMate meldet: {text}"
     return f"{type(exc).__name__}: {text}"
-
-
-ENV_FILE = Path.home() / ".config" / "solmate-os" / "env"
-
-
-def load_env_file(path: Path = ENV_FILE) -> None:
-    """Liest Passwörter/Schlüssel aus ~/.config/solmate-os/env (KEY='wert'), falls nicht schon gesetzt.
-
-    So funktionieren auch einzelne Befehle (status, ecoflow-devices …) ohne vorheriges ``set -a; . env``.
-    Bereits gesetzte Umgebungsvariablen haben Vorrang.
-    """
-    try:
-        lines = path.read_text(encoding="utf-8").splitlines()
-    except OSError:
-        return
-    values: dict[str, str] = {}
-    for line in lines:  # wie in der Shell: spätere Zeilen überschreiben frühere
-        line = line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, value = line.split("=", 1)
-        key = key.strip().removeprefix("export ").strip()
-        value = value.strip()
-        if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
-            value = value[1:-1]
-        if key.isidentifier() and value:
-            values[key] = value
-    for key, value in values.items():
-        os.environ.setdefault(key, value)
 
 
 def main(argv: list[str] | None = None) -> None:

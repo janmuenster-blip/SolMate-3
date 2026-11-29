@@ -26,11 +26,13 @@ log = logging.getLogger(__name__)
 CLOUD_URI = "wss://sol.eet.energy:9124"
 LOCAL_URI = "ws://sun2plug.local:9124/"
 CLOUD_DEVICE_ID = "solmate-os"
-# Feldnamen laut get_api_info und Weboberfläche eines echten SolMate 3 (Firmware 1.2.6):
+# Feldnamen eines echten SolMate 3 (Firmware 1.2.6), wie seine eigene Weboberfläche sie sendet:
 #   set_boost_charging  {"set_time": s, "wattage": W}
-#   set_boost_injection {"set_time": s, "set_wattage": W}
+#   set_boost_injection {"set_time": s, "wattage": W}
+# Achtung: get_api_info nennt für set_boost_injection „set_wattage“ – das lehnt das Gerät ab
+# („parameter wattage is missing“).
 BOOST_CHARGING_KEYS = ("set_time", "wattage")
-BOOST_INJECTION_KEYS = ("set_time", "set_wattage")
+BOOST_INJECTION_KEYS = ("set_time", "wattage")
 LOCAL_DEVICE_ID = "local_webinterface"
 
 

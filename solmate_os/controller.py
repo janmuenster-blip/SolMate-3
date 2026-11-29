@@ -15,6 +15,7 @@ from typing import Any, Callable
 
 from .backend import SolMateBackend
 from .charging import ChargePlan, plan as charge_plan
+from .client import SolMateError
 from .config import Config
 from .ecoflow import StreamState
 from .models import InjectionSettings, LiveValues
@@ -146,6 +147,11 @@ class Controller:
                 backoff = self.cfg.interval_s
             except asyncio.CancelledError:
                 raise
+            except SolMateError as exc:  # Gerät antwortet, lehnt aber einen Befehl ab → bleibt online
+                msg = f"SolMate hat einen Befehl abgelehnt: {exc}"
+                if msg != self.last_error:
+                    self.event("warn", msg)
+                self.last_error = msg
             except Exception as exc:  # Gerät offline, Netz weg …
                 self.online = False
                 msg = f"Fehler bei der Kommunikation: {exc}"
@@ -247,7 +253,12 @@ class Controller:
         if p.active:
             renew = self.charge_sent_until is None or (self.charge_sent_until - now) < timedelta(minutes=5)
             if not c.dry_run and renew:
-                await self.backend.set_boost_charging(p.seconds, p.watts)
+                try:
+                    await self.backend.set_boost_charging(p.seconds, p.watts)
+                except SolMateError as exc:
+                    self.event("warn", f"Günstig-Laden nicht möglich – SolMate lehnt ab: {exc}")
+                    self.charge_sent_until = now + timedelta(minutes=30)  # nicht jede Runde neu versuchen
+                    return
                 self.charge_sent_until = now + timedelta(seconds=p.seconds)
             if not self.charge_active:
                 self.event("info", f"{probe}Günstig-Laden: {p.watts:.0f} W aus dem Netz, Akku {live.soc_percent:.0f} % → "
@@ -320,7 +331,13 @@ class Controller:
         self.boost_note = note
         if abs(watts - self.boost_sent_w) >= self.cfg.coord_deadband_w:
             remaining = int((self.boost_until - now).total_seconds())
-            await self.backend.set_boost(remaining, watts)
+            try:
+                await self.backend.set_boost(remaining, watts)
+            except SolMateError as exc:  # nicht jede Runde erneut versuchen
+                self.boost_until = None
+                self.boost_note = None
+                self.event("warn", f"Boost abgebrochen – SolMate lehnt ab: {exc}")
+                return False
             self.boost_sent_w = watts
         return True
 
@@ -330,10 +347,16 @@ class Controller:
                 await self._stop_boost()
                 return
             self.boost_requested_w = min(watts, self.cfg.legal_limit_w)
+            allowed, note = self._boost_allowed()
+            try:
+                await self.backend.set_boost(int(minutes * 60), allowed)
+            except SolMateError as exc:
+                self.event("warn", f"Boost nicht gestartet – SolMate lehnt ab: {exc}")
+                raise
+            # erst nach erfolgreichem Befehl als laufend merken (sonst Wiederholung in jeder Runde)
             self.boost_until = self.clock() + timedelta(minutes=minutes)
             self.boost_total_s = int(minutes * 60)
-            allowed, self.boost_note = self._boost_allowed()
-            await self.backend.set_boost(int(minutes * 60), allowed)
+            self.boost_note = note
             self.boost_sent_w = allowed
             self.event("info", f"Boost: {allowed:.0f} W für {minutes:.0f} min" + (f" ({self.boost_note})" if self.boost_note else ""))
         self.poke()

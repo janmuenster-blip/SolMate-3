@@ -16,6 +16,35 @@ from .tariff import PricePeriod, Tariff
 from .waste import DEFAULT_TYPES, WasteRule, WasteType
 
 
+ENV_FILE = Path.home() / ".config" / "solmate-os" / "env"
+
+
+def load_env_file(path: Path = ENV_FILE) -> None:
+    """Liest Passwörter/Schlüssel aus ~/.config/solmate-os/env (KEY='wert'), falls nicht schon gesetzt.
+
+    So funktionieren auch einzelne Befehle (status, ecoflow-devices …) ohne vorheriges ``set -a; . env``.
+    Bereits gesetzte Umgebungsvariablen haben Vorrang.
+    """
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return
+    values: dict[str, str] = {}
+    for line in lines:  # wie in der Shell: spätere Zeilen überschreiben frühere
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key = key.strip().removeprefix("export ").strip()
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+            value = value[1:-1]
+        if key.isidentifier() and value:
+            values[key] = value
+    for key, value in values.items():
+        os.environ.setdefault(key, value)
+
+
 def parse_hhmm(value: str) -> time:
     hours, minutes = value.strip().split(":")
     if hours == "24" and minutes == "00":
@@ -290,6 +319,7 @@ class Config:
 
     @classmethod
     def load(cls, path: Path | None) -> "Config":
+        load_env_file()  # Passwörter/Schlüssel aus ~/.config/solmate-os/env
         if path is None:
             return cls()
         with open(path, "rb") as fh:

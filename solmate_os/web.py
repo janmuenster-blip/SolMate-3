@@ -10,6 +10,7 @@ from pathlib import Path
 
 from aiohttp import web
 
+from .client import SolMateError
 from .controller import Controller
 
 STATIC = Path(__file__).parent / "static"
@@ -187,7 +188,12 @@ def create_app(ctl: Controller, home=None) -> web.Application:
         body = await req.json() if req.can_read_body else {}
         minutes = _number(body, "minutes", ctl.cfg.boost_minutes)
         watts = _number(body, "watts", ctl.cfg.boost_watts)
-        await ctl.start_boost(minutes, watts)
+        try:
+            await ctl.start_boost(minutes, watts)
+        except SolMateError as exc:
+            raise web.HTTPBadGateway(text=f"SolMate lehnt den Boost ab: {exc}")
+        except (OSError, ConnectionError, asyncio.TimeoutError):
+            raise web.HTTPServiceUnavailable(text="SolMate ist gerade nicht erreichbar.")
         return web.json_response(ctl.status())
 
     app = web.Application(middlewares=[auth])

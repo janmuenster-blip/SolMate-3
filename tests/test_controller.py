@@ -107,3 +107,32 @@ async def test_simulator_energy_balance():
         assert v.inject_w <= 300 + 1e-6
         assert abs(v.pv_w - v.inject_w - v.battery_w) < 0.5 or v.soc_percent >= 100
     assert v.soc_percent > 50                                  # Mittag: Überschuss lädt die Batterie
+
+
+async def test_rejected_boost_is_not_retried_and_stays_online(tmp_path):
+    """Echter SolMate lehnte set_boost_injection ab („parameter wattage is missing“): nicht 10 min lang
+    in jeder Runde wiederholen und den SolMate nicht als offline werten."""
+    import pytest
+    from solmate_os.client import SolMateError
+    from solmate_os.config import Config
+    from solmate_os.controller import Controller
+    from solmate_os.simulator import SimulatedSolMate
+    from solmate_os.storage import Storage
+
+    class Rejecting(SimulatedSolMate):
+        calls = 0
+
+        async def set_boost(self, seconds, watts):
+            Rejecting.calls += 1
+            raise SolMateError("{'type': 'BadRequest', 'message': 'Request is invalid, parameter wattage is missing.'}")
+
+    cfg = Config.from_dict({"control": {"enabled": False}})
+    ctl = Controller(cfg, Rejecting(seed=1), Storage(tmp_path / "db"))
+    await ctl.tick()
+    with pytest.raises(SolMateError):
+        await ctl.start_boost(10, 800)
+    assert ctl.boost_until is None
+    for _ in range(3):
+        await ctl.tick()
+    assert Rejecting.calls == 1 and ctl.online
+    assert any("Boost nicht gestartet" in e["message"] for e in ctl.storage.events())

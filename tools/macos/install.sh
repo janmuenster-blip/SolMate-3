@@ -148,6 +148,22 @@ if ! sudo launchctl bootstrap system "$PLIST" 2>/dev/null; then
   sudo launchctl bootstrap system "$PLIST" || sudo launchctl kickstart -k "system/$LABEL"
 fi
 
+# --- 3b. Firewall: Python eingehende Verbindungen erlauben (iPad/iPhone, auch über Tailscale) -----
+# Nach jedem Neuanlegen der Python-Umgebung fragt macOS sonst erneut – auf einem zugeklappten Mac
+# sieht diese Frage niemand, und die HOME-App ist von anderen Geräten aus nicht erreichbar.
+FW=/usr/libexec/ApplicationFirewall/socketfilterfw
+if [ -x "$FW" ] && "$FW" --getglobalstate 2>/dev/null | grep -q "enabled"; then
+  PY_REAL="$("$REPO/.venv/bin/python" -c 'import os, sys; print(os.path.realpath(sys.executable))')"
+  PY_APP="$(dirname "$(dirname "$PY_REAL")")/Resources/Python.app/Contents/MacOS/Python"
+  for b in "$PY_REAL" "$PY_APP"; do
+    if [ -e "$b" ]; then
+      sudo "$FW" --add "$b" >/dev/null 2>&1 || true
+      sudo "$FW" --unblockapp "$b" >/dev/null 2>&1 || true
+    fi
+  done
+  echo "Firewall: Python für eingehende Verbindungen freigegeben."
+fi
+
 # --- 4. Zugeklappt wach bleiben -------------------------------------------------------------------
 sudo pmset -a disablesleep 1          # auch zugeklappt nicht schlafen
 sudo pmset -a sleep 0                 # kein Ruhezustand nach Zeit

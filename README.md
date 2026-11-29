@@ -235,7 +235,10 @@ damit der Mac **zugeklappt** weiterläuft.
 | Entfernen (Ruhezustand wieder normal) | `./tools/macos/install.sh --uninstall` |
 
 Hinweise:
-- Fragt macOS „Eingehende Verbindungen für Python erlauben?“, mit **Erlauben** bestätigen – sonst erreicht das iPad den Mac nicht.
+- Ist die macOS-Firewall an, gibt das Skript Python für eingehende Verbindungen frei (sonst erreichen iPad/iPhone
+  den Mac nicht – die Rückfrage von macOS sieht bei zugeklapptem Mac niemand).
+- **Von unterwegs:** [Tailscale](https://tailscale.com) auf Mac und iPhone/iPad installieren, mit demselben Konto
+  anmelden, beim Mac in der Verwaltung „Disable key expiry“ wählen. Dann `http://<mac-name>:8080/haus` öffnen.
 - Den Mac im WLAN lassen oder per Netzwerkkabel anschließen; im Router am besten eine feste IP vergeben.
 - Zugeklappt auf eine harte, freie Fläche legen (nicht aufs Sofa), damit die Wärme abziehen kann.
 - Alte Akkus können bei Dauerbetrieb am Netzteil anschwellen: Wölbt sich das Gehäuse oder schließt der Deckel nicht mehr

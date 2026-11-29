@@ -10,10 +10,11 @@ import logging
 import signal
 from pathlib import Path
 
+import aiohttp
 from aiohttp import web
 
 from .backend import SolMateBackend
-from .client import SolMateClient, TokenStore
+from .client import SolMateClient, SolMateError, TokenStore
 from .config import Config, HomeDevice
 from .controller import Controller
 from .ecoflow import EcoFlowClient, SimulatedStream
@@ -125,8 +126,8 @@ async def ecoflow_tool(cfg: Config, action: str, sn: str | None = None) -> None:
 
 async def one_shot(cfg: Config, action: str, args: argparse.Namespace) -> None:
     backend = make_backend(cfg)
-    await backend.start()
     try:
+        await backend.start()
         if action == "status":
             live = await backend.get_live_values()
             settings = await backend.get_injection_settings()
@@ -144,6 +145,29 @@ async def one_shot(cfg: Config, action: str, args: argparse.Namespace) -> None:
             print("OK")
     finally:
         await backend.stop()
+
+
+def explain(exc: BaseException, cfg: Config) -> str:
+    """Kurze, verständliche Fehlermeldung statt eines Python-Tracebacks."""
+    text = str(exc)
+    if "SolmateNotConnected" in text:
+        return (
+            f"Der EET-Server erreicht den SolMate {cfg.serial} gerade nicht (SolmateNotConnected).\n"
+            "Der SolMate hat vermutlich keine Internetverbindung: WLAN-Empfang prüfen, Gerät neu starten,\n"
+            "oder im Heimnetz direkt verbinden ([device] mode = \"local\")."
+        )
+    if isinstance(exc, aiohttp.ClientConnectorDNSError) or "nodename nor servname" in text:
+        host = getattr(getattr(exc, "_conn_key", None), "host", None) or "der Name"
+        return (
+            f"{host} wurde im Netz nicht gefunden.\n"
+            "Ist der SolMate im selben Netz? Dann seine IP-Adresse eintragen: "
+            "[device] uri = \"ws://<IP>:9124/\""
+        )
+    if isinstance(exc, (aiohttp.ClientConnectorError, ConnectionError, OSError, asyncio.TimeoutError)):
+        return f"Keine Verbindung: {text or type(exc).__name__}"
+    if isinstance(exc, SolMateError):
+        return f"SolMate meldet: {text}"
+    return f"{type(exc).__name__}: {text}"
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -180,8 +204,13 @@ def main(argv: list[str] | None = None) -> None:
 
     if args.cmd == "run":
         asyncio.run(run_service(cfg))
-    else:
+        return
+    try:
         asyncio.run(one_shot(cfg, args.cmd, args))
+    except (SolMateError, aiohttp.ClientError, OSError, asyncio.TimeoutError) as exc:
+        if args.verbose:
+            raise
+        raise SystemExit(f"Fehler: {explain(exc, cfg)}\n(Details mit: solmate-os -v …)")
 
 
 if __name__ == "__main__":

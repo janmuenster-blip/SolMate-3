@@ -282,7 +282,13 @@ Zum Ausprobieren ohne Geräte: in `config.toml` `[device] mode = "simulator"` un
 - PowerStream-Werte: Feldnamen und Einheit (0,1 W) laut EcoFlow-Developer-Doku; bei Abweichungen `watts_scale`
   in `[[home.devices]]` setzen. Die Prognose ist eine Schätzung aus Wetterdaten, keine Garantie.
 - Kosten ohne EcoFlow Smart Meter: dann wird nur die Ersparnis berechnet, nicht der Netzbezug.
-- Am echten Gerät noch nicht getestet – bitte beim ersten Einsatz die Werte mit der SolMate-App vergleichen.
+- **Mindesteinspeisung höchstens 200 W:** Die SolMate-Firmware (1.2.x) lehnt höhere Mindestwerte ab. Nachts – wenn
+  der SolMate nur über die Mindesteinspeisung zum Entladen gebracht werden kann – liefert er deshalb höchstens 200 W;
+  den Rest deckt im Zusammenspiel der Stream. Höhere Werte gehen nur kurzzeitig über den Boost.
+- **Lokale Schnittstelle (Firmware 1.2.6):** liefert `system_power` statt `inject_power` und kein `battery_flow`.
+  Einspeisung = `system_power` (abgeglichen mit der SolMate-App), Akku = Solar − Einspeisung.
+- Am echten Gerät bisher nur lesend getestet (Firmware 1.2.6, lokale Verbindung). Steuerung und Boost sind am echten
+  Gerät noch ungetestet – beim ersten Einsatz die Werte mit der SolMate-App vergleichen.
 
 ## Lizenz
 

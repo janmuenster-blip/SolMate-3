@@ -75,7 +75,9 @@ async def test_coordination_avoids_grid_and_respects_limit(tmp_path):
         await ctl.tick()
     s, live = ctl.last_stream, ctl.last_live
     assert ctl.solmate_leads                                  # SolMate-Akku voller → SolMate führt
-    assert live.inject_w > 400                                # deckt den Großteil der 500 W
+    # Nachts (ohne PV) erzwingt nur die Mindesteinspeisung das Entladen – die Firmware erlaubt höchstens 200 W.
+    assert 190 <= live.inject_w <= 200
+    assert s.feed_in_w > 250                                  # den Rest deckt der Stream
     assert abs(s.grid_w) < 60                                 # kaum Netzbezug, keine Einspeisung
     assert live.inject_w + s.feed_in_w <= cfg.household_limit_w + 1
 

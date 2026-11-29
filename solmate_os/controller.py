@@ -21,6 +21,8 @@ from .storage import Storage
 
 log = logging.getLogger(__name__)
 
+MAX_MIN_INJECTION_W = 200.0  # Obergrenze der SolMate-Firmware für set_user_minimum_injection
+
 
 @dataclass
 class Decision:
@@ -243,6 +245,8 @@ class Controller:
                 self.solmate_leads = True
 
     async def _apply(self, min_w: float, max_w: float, reserve: float, reason: str) -> None:
+        # Die SolMate-Firmware lehnt Mindesteinspeisungen über 200 W ab (laut get_api_info).
+        min_w = min(min_w, MAX_MIN_INJECTION_W, max_w)
         cur = self.applied
         changes = []
         # Reihenfolge so wählen, dass min <= max auch zwischendurch gilt.

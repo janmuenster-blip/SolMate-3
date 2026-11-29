@@ -296,6 +296,12 @@ class HomeService:
         self.ctl.event(level, msg)
         return {**stats, "signal": signal, "message": msg}
 
+    def _boost_status(self) -> dict[str, Any] | None:
+        if self.ctl is None:
+            return None
+        st = self.ctl.status()
+        return {"active": st["boost"], "preset": st["boost_preset"], "online": self.ctl.online}
+
     def last_report(self) -> dict[str, Any] | None:
         e = self.storage.last_event(REPORT_PREFIX)
         if not e:
@@ -541,6 +547,7 @@ class HomeService:
             "has_smart_meter": self.has_grid_meter,
             "house": self._house(),
             "wifi_report": self.last_report(),
+            "boost": self._boost_status(),
             "consumers": self._consumers(energy),
         }
 

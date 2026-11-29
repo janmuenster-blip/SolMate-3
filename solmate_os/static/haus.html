@@ -41,7 +41,10 @@
   header .weather { display: flex; align-items: center; gap: 8px; font-size: 15px; }
   header .weather .ico { font-size: 30px; line-height: 1; }
   header .weather b { font-size: 22px; font-weight: 600; }
-  header a.nav { color: var(--accent); text-decoration: none; font-weight: 600; font-size: 14px;
+  header .nav.boost { font: inherit; font-weight: 700; font-size: 14px; cursor: pointer; color: #fff;
+                      background: var(--warn); border-color: var(--warn); }
+  header .nav.boost.on { background: linear-gradient(135deg, var(--warn), #e5532d); }
+  header a.nav, header .nav { color: var(--accent); text-decoration: none; font-weight: 600; font-size: 14px;
                  padding: 8px 12px; border-radius: 10px; background: var(--card); border: 1px solid var(--line); }
 
   .banner { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-radius: 14px; margin-bottom: 12px;
@@ -186,6 +189,7 @@
     </div>
     <div class="weather" id="weather" hidden><span class="ico" id="wico"></span><div><b id="wtemp">–</b><div class="muted" id="wtext"></div></div></div>
     <div style="margin-left:auto;text-align:right"><div class="clock" id="clock">--:--</div><div class="foot" id="foot"></div></div>
+    <button class="nav boost" id="boostbtn" hidden>⚡ Boost</button>
     <a class="nav" href="/">SolMate ›</a>
   </header>
 
@@ -487,6 +491,7 @@ function render(d) {
   if (fc && fc.weather) { $("wico").textContent = fc.weather.icon; $("wtemp").textContent = `${fmt(fc.weather.temp_c, 1)} °C`; $("wtext").textContent = fc.weather.text; }
   renderWaste(d.waste);
   renderBatteries(d.batteries);
+  renderBoost(d.boost);
   renderSolar(d.solar, d.device_time);
   renderCosts(d.tariff, d.has_smart_meter);
   const hs = d.house || {};
@@ -502,6 +507,32 @@ function render(d) {
     <div class="w">${c.online ? `<b>${c.power_w >= 1000 ? fmt(c.power_w / 1000, 1) + " kW" : fmt(c.power_w) + " W"}</b> <span>· ${eur(c.today_eur)}</span>` : `<span>offline</span>`}</div></div>`).join("");
   $("foot").textContent = `aktualisiert ${new Date().toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}` + (d.simulated ? " · Simulator" : "");
 }
+
+let boostState = null;
+function renderBoost(b) {
+  boostState = b;
+  const btn = $("boostbtn");
+  btn.hidden = !b || !b.online;
+  if (!b) return;
+  const a = b.active;
+  btn.classList.toggle("on", !!a);
+  btn.textContent = a ? `⚡ ${fmt(a.watts)} W · ${Math.floor(a.remaining_s / 60)}:${String(a.remaining_s % 60).padStart(2, "0")} ✕`
+                      : `⚡ Boost ${fmt(b.preset.watts)} W`;
+}
+$("boostbtn").onclick = async () => {
+  const b = boostState; if (!b) return;
+  if (b.active) {
+    if (!confirm("Boost beenden?")) return;
+    await api("/api/boost", { watts: 0, minutes: 0 }); toast("Boost beendet");
+  } else {
+    if (!confirm(`SolMate ${fmt(b.preset.minutes)} Minuten mit ${fmt(b.preset.watts)} W einspeisen lassen?`)) return;
+    await api("/api/boost", {}); toast("Boost gestartet");
+  }
+  refresh();
+};
+setInterval(() => {  // Countdown sekündlich weiterzählen
+  if (boostState && boostState.active && boostState.active.remaining_s > 0) { boostState.active.remaining_s--; renderBoost(boostState); }
+}, 1000);
 
 async function refresh() {
   try { render(await api("/api/home")); }

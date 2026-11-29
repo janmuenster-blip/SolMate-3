@@ -55,6 +55,17 @@ if [ -z "$PY" ]; then
 fi
 echo "Python: $PY ($("$PY" --version))"
 
+# Python von python.org bringt keine CA-Zertifikate mit → HTTPS (EET, EcoFlow, Wetter, Müllkalender)
+# scheitert mit CERTIFICATE_VERIFY_FAILED. Der mitgelieferte Befehl richtet sie ein.
+PYVER="$("$PY" -c 'import sys; print(f"{sys.version_info[0]}.{sys.version_info[1]}")')"
+CERT_CMD="/Applications/Python $PYVER/Install Certificates.command"
+if ! "$PY" -c 'import ssl, urllib.request; urllib.request.urlopen("https://api.open-meteo.com", timeout=10)' >/dev/null 2>&1; then
+  if [ -f "$CERT_CMD" ]; then
+    echo "Richte Zertifikate für Python $PYVER ein …"
+    bash "$CERT_CMD" >/dev/null 2>&1 || echo "Hinweis: Bitte einmal ausführen: \"$CERT_CMD\""
+  fi
+fi
+
 cd "$REPO"
 "$PY" -m venv --clear .venv   # --clear: alte/kaputte Umgebung (andere Python-Version) ersetzen
 .venv/bin/pip install --quiet --upgrade pip

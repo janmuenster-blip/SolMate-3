@@ -115,6 +115,21 @@ async def ecoflow_tool(cfg: Config, action: str, sn: str | None = None) -> None:
             for dev in await client.device_list():
                 print(f"{dev.get('sn')}  {dev.get('productName', '')}  {dev.get('deviceName', '')}  online={dev.get('online')}")
             print("\nWeitere Stream-Einheiten und PowerStream für die Hausansicht unter [[home.devices]] eintragen.")
+        elif action == "ecoflow-history":
+            from datetime import datetime
+
+            from .ecoflow_history import today
+            target = sn or next((d.sn for d in cfg.home.devices if d.kind == "stream"), cfg.ecoflow_stream_sn)
+            if not target:
+                raise SystemExit("Keine Stream-Seriennummer: ecoflow-history <SN> angeben.")
+            main_sn = await client.main_sn(target)
+            print(f"Hauptgerät: {main_sn}")
+            data = await today(client, main_sn, datetime.now().astimezone())
+            for key, value in data.items():
+                if key != "errors":
+                    print(f"  {key:18} {value}")
+            for key, err in data["errors"].items():
+                print(f"  Fehler {key}: {err}")
         elif sn:  # beliebiges Gerät, z. B. PowerStream
             raw = await client.quota_all(sn)
             print(json.dumps(raw, indent=2, ensure_ascii=False))
@@ -192,6 +207,8 @@ def main(argv: list[str] | None = None) -> None:
     b.add_argument("minutes", type=float)
     b.add_argument("watts", type=float)
     sub.add_parser("ecoflow-devices", help="Geräte im EcoFlow-Konto auflisten (Seriennummern)")
+    hd = sub.add_parser("ecoflow-history", help="Tageswerte des STREAM-Systems laut EcoFlow (Solar, Verbrauch, Netz …)")
+    hd.add_argument("sn", nargs="?", help="Seriennummer eines Stream-Geräts (Standard: aus [[home.devices]])")
     d = sub.add_parser("ecoflow-dump", help="Rohdaten des Stream oder eines anderen Geräts anzeigen (zur Fehlersuche)")
     d.add_argument("sn", nargs="?", help="Seriennummer, z. B. des PowerStream (Standard: stream_sn)")
     args = p.parse_args(argv)

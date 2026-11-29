@@ -27,10 +27,22 @@ class ShellyDevice:
     role: str = "load"  # grid = Hauptzähler am Zählerkasten | load = einzelner Verbraucher
     password: str | None = None
     invert: bool = False
+    switchable: bool = False  # in der HOME-App schaltbar (bewusst freischalten, z. B. nicht beim Kühlschrank)
 
 
 def _num(value: Any) -> float | None:
     return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
+def switch_state(status: dict[str, Any]) -> bool | None:
+    """Ein/aus einer Steckdose: Gen2+ ``switch:0.output``, Gen1 ``relays[0].ison``."""
+    sw = status.get("switch:0")
+    if isinstance(sw, dict) and isinstance(sw.get("output"), bool):
+        return sw["output"]
+    relays = status.get("relays")
+    if isinstance(relays, list) and relays and isinstance(relays[0], dict) and isinstance(relays[0].get("ison"), bool):
+        return relays[0]["ison"]
+    return None
 
 
 def parse_gen2(status: dict[str, Any]) -> dict[str, Any]:
@@ -85,11 +97,14 @@ class ShellyClient:
         if self.gen >= 2:
             async with session.get(f"{self.base}/rpc/Shelly.GetStatus", **self._auth()) as resp:
                 resp.raise_for_status()
-                result = parse_gen2(await resp.json(content_type=None))
+                status = await resp.json(content_type=None)
+                result = parse_gen2(status)
         else:
             async with session.get(f"{self.base}/status", **self._auth()) as resp:
                 resp.raise_for_status()
-                result = parse_gen1(await resp.json(content_type=None))
+                status = await resp.json(content_type=None)
+                result = parse_gen1(status)
+        result["switch_on"] = switch_state(status)
         if self.device.invert:
             result["power_w"] = -result["power_w"]
             result["phases_w"] = [-p for p in result["phases_w"]]
@@ -98,3 +113,14 @@ class ShellyClient:
         result["power_w"] = round(result["power_w"], 1)
         result["phases_w"] = [round(p, 1) for p in result["phases_w"]]
         return result
+
+    async def set_switch(self, session: aiohttp.ClientSession, on: bool) -> None:
+        """Steckdose schalten: Gen2+ ``/rpc/Switch.Set``, Gen1 ``/relay/0``."""
+        if self.gen is None:
+            await self.read(session)
+        if self.gen >= 2:
+            url = f"{self.base}/rpc/Switch.Set?id=0&on={'true' if on else 'false'}"
+        else:
+            url = f"{self.base}/relay/0?turn={'on' if on else 'off'}"
+        async with session.get(url, **self._auth()) as resp:
+            resp.raise_for_status()

@@ -128,6 +128,24 @@ def create_app(ctl: Controller, home=None) -> web.Application:
             ctl.storage.set_meter_reading(day.isoformat(), kwh)
         return web.json_response(home.summary())
 
+    @routes.post("/api/home/plug")
+    async def plug(req: web.Request) -> web.Response:
+        if home is None:
+            raise web.HTTPNotFound(text="Hausansicht nicht aktiv")
+        body = await req.json()
+        name, on = body.get("name"), body.get("on")
+        if not isinstance(name, str) or not isinstance(on, bool):
+            raise web.HTTPBadRequest(text="'name' (Text) und 'on' (true/false) nötig")
+        try:
+            await home.set_plug(name, on)
+        except KeyError:
+            raise web.HTTPNotFound(text=f"Steckdose „{name}“ unbekannt")
+        except PermissionError as exc:
+            raise web.HTTPForbidden(text=str(exc))
+        except Exception as exc:
+            raise web.HTTPBadGateway(text=f"Schalten fehlgeschlagen: {exc}")
+        return web.json_response(home.summary())
+
     @routes.get("/sw.js")
     async def service_worker(_: web.Request) -> web.FileResponse:
         return web.FileResponse(

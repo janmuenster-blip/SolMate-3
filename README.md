@@ -114,6 +114,10 @@ iPad Pro 9,7" mit iPadOS 16, quer passt alles ohne Scrollen auf einen Bildschirm
    Ersparnis werden dann mit dem Preis der jeweiligen Uhrzeit gerechnet, die Hausansicht zeigt den aktuellen Preis,
    wann er wechselt, und was jede Shelly-Steckdose heute gekostet hat. `billing = "monthly"` für Monatsabrechnung.
 
+**Bedienen:** Ein Tipp auf eine Steckdosen-Kachel schaltet sie ein oder aus (nur mit `switchable = true` in der
+Konfiguration – Kühlschränke bewusst nicht freigeben). Ein Tipp auf die Kachel **SolMate 3** startet bzw. beendet den
+Boost (`[boost]`, z. B. 800 W für 10 min); während des Boosts leuchtet sie orange mit Countdown.
+
 **Aufs iPad:** In Safari `http://<ip>:8080/haus` öffnen → Teilen → **„Zum Home-Bildschirm“**. Für den Dauerbetrieb unter
 Einstellungen → Anzeige & Helligkeit → Automatische Sperre „Nie“ wählen und das iPad am Netzteil lassen
 (ab iPadOS 16.4 hält die Seite den Bildschirm zusätzlich selbst wach). Die Seite aktualisiert sich alle 30 Sekunden.

@@ -268,8 +268,8 @@ async def test_home_ecoflow_plugs_are_consumers(tmp_path):
     assert [b["name"] for b in s["batteries"]] == ["STREAM AC"]  # PowerStream ohne Akku, Plug kein Akku
     assert s["batteries"][0]["soc_percent"] == 53.0
     assert s["solar"]["powerstreams"][0]["pv_w"] == 144.0 and s["solar"]["powerstreams"][0]["out_w"] == 144.0
-    assert s["consumers"] == [{"name": "Kühlschrank", "power_w": 27.0, "online": True, "error": None,
-                               "today_kwh": 0.0, "today_eur": 0.0}]
+    assert s["consumers"] == [{"name": "Kühlschrank", "power_w": 27.0, "online": True, "switchable": False,
+                               "switch_on": True, "error": None, "today_kwh": 0.0, "today_eur": 0.0}]
 
 
 def test_sum_series_combines_devices():
@@ -339,3 +339,35 @@ async def test_daily_wifi_report(tmp_path):
     assert home.summary()["wifi_report"]["message"] == rep["message"]
     home.wall_clock = lambda: now.replace(hour=19)
     assert await home.daily_report_if_due() is None              # vor 20 Uhr nichts
+
+
+async def test_plug_switch_api_respects_switchable(tmp_path):
+    class FakeEcoFlow:
+        sent = []
+
+        async def quota_all(self, sn):
+            return {"2_1.watts": 6000, "2_1.switchSta": True}
+
+        async def set_plug(self, sn, on):
+            FakeEcoFlow.sent.append((sn, on))
+
+    cfg = Config()
+    cfg.mode = "cloud"
+    cfg.home = HomeConfig.from_dict({"devices": [
+        {"name": "Kaffeemaschine", "sn": "HW52K", "kind": "smartplug", "switchable": True},
+        {"name": "Kühlschrank", "sn": "HW52F", "kind": "smartplug"},
+    ]})
+    storage = Storage(tmp_path / "db")
+    sim = SimulatedSolMate(seed=1)
+    ctl = Controller(cfg, sim, storage)
+    home = HomeService(cfg, storage, ctl, ecoflow=FakeEcoFlow())
+    await home.poll_devices()
+    async with TestClient(TestServer(create_app(ctl, home))) as client:
+        r = await client.post("/api/home/plug", json={"name": "Kaffeemaschine", "on": False})
+        assert r.status == 200 and FakeEcoFlow.sent == [("HW52K", False)]
+        cons = {c["name"]: c for c in (await r.json())["consumers"]}
+        assert cons["Kaffeemaschine"]["switch_on"] is False and cons["Kaffeemaschine"]["switchable"]
+        assert (await client.post("/api/home/plug", json={"name": "Kühlschrank", "on": False})).status == 403
+        assert (await client.post("/api/home/plug", json={"name": "Gibtsnicht", "on": True})).status == 404
+        assert FakeEcoFlow.sent == [("HW52K", False)]
+    assert any("Kaffeemaschine" in e["message"] and "ausgeschaltet" in e["message"] for e in storage.events())

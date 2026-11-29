@@ -187,6 +187,35 @@ class EcoFlowClient:
         meter = await self.quota_all(self.meter_sn) if self.meter_sn else None
         return parse_state(stream, meter, self.grid_import_positive)
 
+    async def set_plug(self, sn: str, on: bool) -> None:
+        """EcoFlow Smart Plug ein/aus (laut Developer-Doku: cmdCode WN511_SOCKET_SET_PLUG_SWITCH_MESSAGE)."""
+        await self._call("PUT", "/device/quota", {
+            "sn": sn, "cmdCode": "WN511_SOCKET_SET_PLUG_SWITCH_MESSAGE", "params": {"plugSwitch": 1 if on else 0},
+        })
+
+    async def main_sn(self, sn: str) -> str:
+        """Seriennummer des Hauptgeräts eines STREAM-Systems (für Befehle und Verlaufsdaten nötig)."""
+        data = await self._call("GET", "/device/system/main/sn", {"sn": sn}) or {}
+        return data.get("sn") or sn
+
+    async def history(self, sn: str, code: str, begin: datetime, end: datetime) -> list[dict[str, Any]]:
+        """Verlaufsdaten (Tagessummen o. Ä.) laut EcoFlow-Doku: POST /device/quota/data, Zeiten in UTC."""
+        fmt = "%Y-%m-%d %H:%M:%S"
+        params = {
+            "sn": sn,
+            "params": {
+                "beginTime": begin.astimezone(timezone.utc).strftime(fmt),
+                "endTime": end.astimezone(timezone.utc).strftime(fmt),
+                "code": code,
+            },
+        }
+        data = await self._call("POST", "/device/quota/data", params) or {}
+        if isinstance(data, dict):  # Antwort ist doppelt verschachtelt: data.data = [...]
+            if str(data.get("code", "0")) not in ("0", ""):
+                raise EcoFlowError(f"EcoFlow-API {data.get('code')}: {data.get('message', 'Fehler')}")
+            data = data.get("data") or []
+        return data if isinstance(data, list) else []
+
     async def _main(self) -> str:
         if self._main_sn is None:
             data = await self._call("GET", "/device/system/main/sn", {"sn": self.stream_sn}) or {}

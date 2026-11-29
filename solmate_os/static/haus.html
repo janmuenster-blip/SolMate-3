@@ -109,6 +109,13 @@
   .load span { font-size: 12px; color: var(--muted); }
   .load.on { background: color-mix(in srgb, var(--warn) 18%, var(--card)); }
   .load.off { color: var(--muted); }
+  .load.sw { cursor: pointer; }
+  .load.sw:active { transform: scale(.97); }
+  .load.dark { opacity: .55; }
+  .bat.sw { cursor: pointer; }
+  .bat.sw:active { transform: scale(.97); }
+  .bat.boosting { background: color-mix(in srgb, var(--warn) 18%, var(--card)); box-shadow: inset 0 0 0 2px var(--warn); }
+  .bat.boosting .state { color: var(--warn); font-weight: 700; }
   .legend { display: flex; gap: 14px; font-size: 12px; color: var(--muted); margin-top: 6px; flex-wrap: wrap; }
   .legend i { display: inline-block; width: 12px; height: 3px; border-radius: 2px; margin-right: 5px; vertical-align: middle; }
   .days { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
@@ -238,7 +245,6 @@
     </div>
     <div class="weather" id="weather" hidden><span class="ico" id="wico"></span><div><b id="wtemp">–</b><div class="muted" id="wtext"></div></div></div>
     <div style="margin-left:auto;text-align:right"><div class="clock" id="clock">--:--</div><div class="foot" id="foot"></div></div>
-    <button class="nav boost" id="boostbtn" hidden>⚡ Boost</button>
     <a class="nav" href="/">SolMate ›</a>
   </header>
 
@@ -385,8 +391,19 @@ function renderBatteries(list) {
     } else if (ch && ch.reason && /^Start um/.test(ch.reason)) {
       state += ` · 💶 ab ${esc(ch.reason.slice(9))}${probe}`;
     }
-    return `<div class="bat" title="${esc(b.error || "")}"><div class="ring">${ring(p, color)}<div class="pct num"><span>${p == null ? "–" : fmt(p) + "<span class='unit'>%</span>"}</span></div></div>
-      <div class="name">${esc(b.name)}</div><div class="state">${state}</div></div>`;
+    // SolMate-Kachel = Boost-Schalter (Tippen startet/beendet den Boost)
+    let cls = "bat", nameExtra = "";
+    if (b.kind === "solmate" && b.online && boostState) {
+      cls += " sw boostable";
+      const a = boostState.active;
+      if (a) {
+        cls += " boosting";
+        state = `⚡ Boost ${fmt(a.watts)} W · ${Math.floor(a.remaining_s / 60)}:${String(a.remaining_s % 60).padStart(2, "0")}`;
+      }
+      nameExtra = " ⚡";
+    }
+    return `<div class="${cls}" title="${esc(b.error || "")}"><div class="ring">${ring(p, color)}<div class="pct num"><span>${p == null ? "–" : fmt(p) + "<span class='unit'>%</span>"}</span></div></div>
+      <div class="name">${esc(b.name)}${nameExtra}</div><div class="state">${state}</div></div>`;
   }).join("");
 }
 
@@ -411,7 +428,14 @@ function renderSolar(s, deviceTime) {
   $("pvtodayfc").textContent = fc ? `Prognose ${fmt(fc.today_kwh, 2)} kWh` : "";
   $("pvtomorrow").innerHTML = fc ? kwh(fc.tomorrow_kwh) : "–";
   $("pvrest").textContent = fc ? `heute noch ≈ ${fmt(fc.rest_today_kwh, 1)} kWh` : "";
-  $("solarinfo").textContent = s.forecast_configured ? "" : "Prognose: [home.forecast] einrichten";
+  const eco = data && data.ecoflow_today;
+  const ecoParts = [];
+  if (eco) {
+    if (eco.load_wh != null) ecoParts.push(`Verbrauch ${fmt(eco.load_wh / 1000, 1)} kWh`);
+    if (eco.independence_pct != null) ecoParts.push(`Autarkie ${fmt(eco.independence_pct)} %`);
+  }
+  $("solarinfo").textContent = !s.forecast_configured ? "Prognose: [home.forecast] einrichten"
+    : ecoParts.length ? "EcoFlow heute: " + ecoParts.join(" · ") : "";
   const errs = [s.forecast_error, ...ps.map(p => p.error)].filter(Boolean);
   $("solarerr").hidden = !errs.length; $("solarerr").textContent = errs.join(" · ");
   $("days").innerHTML = fc && fc.days ? fc.days.map((d, i) => {
@@ -539,8 +563,8 @@ function render(d) {
   $("weather").hidden = !(fc && fc.weather);
   if (fc && fc.weather) { $("wico").textContent = fc.weather.icon; $("wtemp").textContent = `${fmt(fc.weather.temp_c, 1)} °C`; $("wtext").textContent = fc.weather.text; }
   renderWaste(d.waste);
+  boostState = d.boost;
   renderBatteries(d.batteries);
-  renderBoost(d.boost);
   renderSolar(d.solar, d.device_time);
   renderCosts(d.tariff, d.has_smart_meter);
   const hs = d.house || {};
@@ -551,36 +575,43 @@ function render(d) {
     : hs.source === "shelly" ? "Shelly-Zähler" : "";
   const cons = d.consumers || [];
   $("loads").hidden = !cons.length;
-  $("loads").innerHTML = cons.map(c => `<div class="load ${!c.online ? "off" : c.power_w > 50 ? "on" : ""}" title="${esc(c.error || c.name)}">
-    <div class="n" title="heute ${fmt(c.today_kwh, 2)} kWh">${esc(c.name).replace(/\//g, "/\u200b")}</div>
-    <div class="w">${c.online ? `<b>${c.power_w >= 1000 ? fmt(c.power_w / 1000, 1) + " kW" : fmt(c.power_w) + " W"}</b> <span>· ${eur(c.today_eur)}</span>` : `<span>offline</span>`}</div></div>`).join("");
+  $("loads").innerHTML = cons.map(c => {
+    const off = c.switch_on === false;
+    const cls = !c.online ? "off" : off ? "dark" : c.power_w > 50 ? "on" : "";
+    const sw = c.switchable && c.online ? ` sw" data-plug="${esc(c.name)}" data-on="${off ? "0" : "1"}` : "";
+    const val = !c.online ? `<span>offline</span>` : off ? `<span>⏻ aus</span>`
+      : `<b>${c.power_w >= 1000 ? fmt(c.power_w / 1000, 1) + " kW" : fmt(c.power_w) + " W"}</b> <span>· ${eur(c.today_eur)}</span>`;
+    return `<div class="load ${cls}${sw}" title="heute ${fmt(c.today_kwh, 2)} kWh">
+      <div class="n">${esc(c.name).replace(/\//g, "/\u200b")}</div><div class="w">${val}</div></div>`;
+  }).join("");
   $("foot").textContent = `aktualisiert ${new Date().toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}` + (d.simulated ? " · Simulator" : "");
 }
 
+$("loads").addEventListener("click", async (ev) => {
+  const tile = ev.target.closest(".load.sw");
+  if (!tile) return;
+  const name = tile.dataset.plug, turnOn = tile.dataset.on === "0";
+  try { render(await api("/api/home/plug", { name, on: turnOn })); toast(`${name} ${turnOn ? "ein" : "aus"}`); }
+  catch (e) { toast("Fehler: " + e.message); }
+});
+
 let boostState = null;
-function renderBoost(b) {
-  boostState = b;
-  const btn = $("boostbtn");
-  btn.hidden = !b || !b.online;
-  if (!b) return;
-  const a = b.active;
-  btn.classList.toggle("on", !!a);
-  btn.textContent = a ? `⚡ ${fmt(a.watts)} W · ${Math.floor(a.remaining_s / 60)}:${String(a.remaining_s % 60).padStart(2, "0")} ✕`
-                      : `⚡ Boost ${fmt(b.preset.watts)} W`;
-}
-$("boostbtn").onclick = async () => {
+$("bats").addEventListener("click", async (ev) => {
+  if (!ev.target.closest(".bat.boostable")) return;
   const b = boostState; if (!b) return;
-  if (b.active) {
-    if (!confirm("Boost beenden?")) return;
-    await api("/api/boost", { watts: 0, minutes: 0 }); toast("Boost beendet");
-  } else {
-    if (!confirm(`SolMate ${fmt(b.preset.minutes)} Minuten mit ${fmt(b.preset.watts)} W einspeisen lassen?`)) return;
-    await api("/api/boost", {}); toast("Boost gestartet");
-  }
+  try {
+    if (b.active) {
+      await api("/api/boost", { watts: 0, minutes: 0 }); toast("Boost beendet");
+    } else {
+      await api("/api/boost", {}); toast(`Boost ${fmt(b.preset.watts)} W für ${fmt(b.preset.minutes)} min`);
+    }
+  } catch (e) { toast("Fehler: " + e.message); }
   refresh();
-};
+});
 setInterval(() => {  // Countdown sekündlich weiterzählen
-  if (boostState && boostState.active && boostState.active.remaining_s > 0) { boostState.active.remaining_s--; renderBoost(boostState); }
+  if (boostState && boostState.active && boostState.active.remaining_s > 0 && data) {
+    boostState.active.remaining_s--; renderBatteries(data.batteries);
+  }
 }, 1000);
 
 async function refresh() {

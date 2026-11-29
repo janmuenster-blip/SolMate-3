@@ -141,3 +141,68 @@ async def test_pin_and_pwa_files(tmp_path):
         r = await client.post("/api/boost", json={})
         body = await r.json()
         assert body["boost"]["requested_w"] == 800 and body["boost"]["total_s"] == 1200
+
+
+async def test_history_signed_and_parsed():
+    """Verlaufsdaten laut EcoFlow-Doku: POST /device/quota/data, Antwort doppelt verschachtelt."""
+    from datetime import timezone
+
+    from solmate_os.ecoflow_history import CODES, today
+
+    seen = []
+
+    async def main_sn(request):
+        return web.json_response({"code": "0", "data": {"sn": "BKMAIN"}})
+
+    async def data(request):
+        body = await request.json()
+        h = request.headers
+        ok = h["sign"] == sign("SK", "AK", body, h["nonce"], h["timestamp"])
+        seen.append((ok, body["sn"], body["params"]["beginTime"], body["params"]["code"]))
+        code = body["params"]["code"]
+        rows = {"grid": [{"extra": "1", "indexValue": "2886", "unit": "wh"}, {"extra": "2", "indexValue": "0"}],
+                "load_wh": [{"indexValue": "12094", "unit": "wh"}],
+                "independence_pct": [{"indexValue": 19.5, "unit": "%"}]}
+        key = next(k for k, c in CODES.items() if c == code)
+        return web.json_response({"code": "0", "data": {"code": "0", "message": "Success", "data": rows.get(key, [])}})
+
+    app = web.Application()
+    app.router.add_get("/iot-open/sign/device/system/main/sn", main_sn)
+    app.router.add_post("/iot-open/sign/device/quota/data", data)
+    server = TestServer(app)
+    await server.start_server()
+    client = EcoFlowClient("AK", "SK", "", host=f"http://{server.host}:{server.port}")
+    try:
+        sn = await client.main_sn("BK51")
+        res = await today(client, sn, datetime(2026, 11, 30, 15, 0, tzinfo=timezone.utc))
+        assert sn == "BKMAIN" and all(ok for ok, *_ in seen) and seen[0][1] == "BKMAIN"
+        assert seen[0][2] == "2026-11-30 00:00:00"                 # Tagesbeginn in UTC
+        assert res["load_wh"] == 12094 and res["independence_pct"] == 19.5
+        assert res["grid"] == {"1": 2886, "2": 0} and res["solar_wh"] is None and res["errors"] == {}
+    finally:
+        await client.stop()
+        await server.close()
+
+
+async def test_set_plug_signed_put():
+    seen = []
+
+    async def quota(request):
+        body = await request.json()
+        h = request.headers
+        seen.append((h["sign"] == sign("SK", "AK", body, h["nonce"], h["timestamp"]), body))
+        return web.json_response({"code": "0", "message": "Success"})
+
+    app = web.Application()
+    app.router.add_put("/iot-open/sign/device/quota", quota)
+    server = TestServer(app)
+    await server.start_server()
+    client = EcoFlowClient("AK", "SK", "", host=f"http://{server.host}:{server.port}")
+    try:
+        await client.set_plug("HW52ZDH4SF612176", False)
+        ok, body = seen[0]
+        assert ok and body == {"sn": "HW52ZDH4SF612176", "cmdCode": "WN511_SOCKET_SET_PLUG_SWITCH_MESSAGE",
+                               "params": {"plugSwitch": 0}}
+    finally:
+        await client.stop()
+        await server.close()

@@ -17,6 +17,7 @@ import aiohttp
 
 from .config import Config, HomeDevice
 from .ecoflow import EcoFlowClient, _find
+from .ecoflow_history import today as ecoflow_today
 from .forecast import SimulatedForecast, SolarForecast
 from .shelly import ShellyClient, ShellyDevice
 from .storage import Storage
@@ -213,6 +214,8 @@ class HomeService:
         self.shelly_clients = {d.name: ShellyClient(d) for d in self.shelly_devices}
         self.shelly_state: dict[str, dict[str, Any]] = {}
         self._shelly_task: asyncio.Task | None = None
+        self.eco_today: dict[str, Any] | None = None
+        self._eco_main_sn: str | None = None
         self.device_state: dict[str, dict[str, Any]] = {}
         self.device_error: dict[str, str] = {}
         self._session: aiohttp.ClientSession | None = None
@@ -243,7 +246,7 @@ class HomeService:
             await self.ecoflow.stop()
 
     async def _run(self) -> None:
-        last_waste = last_forecast = datetime.min
+        last_waste = last_forecast = last_eco = datetime.min
         while True:
             now = datetime.now()
             try:
@@ -255,6 +258,9 @@ class HomeService:
                     await self.forecast.refresh(self._session, self.power_clock())
                     last_forecast = now
                 await self.poll_devices()
+                if now - last_eco > timedelta(minutes=15):
+                    last_eco = now
+                    await self.poll_ecoflow_today()
             except asyncio.CancelledError:
                 raise
             except Exception:  # nie die ganze Hausansicht anhalten
@@ -307,6 +313,53 @@ class HomeService:
         if not e:
             return None
         return {"ts": e["ts"], "level": e["level"], "message": e["message"]}
+
+    async def set_plug(self, name: str, on: bool) -> None:
+        """Steckdose (Shelly oder EcoFlow Smart Plug) schalten – nur wenn in der Konfiguration freigegeben."""
+        for d in self.shelly_devices:
+            if d.name == name and d.role == "load":
+                if not d.switchable:
+                    raise PermissionError(f"„{name}“ ist nicht zum Schalten freigegeben (switchable = true).")
+                if self.sim_shelly:
+                    self.shelly_state.setdefault(name, {})["switch_on"] = on
+                else:
+                    await self.shelly_clients[name].set_switch(self._session, on)
+                    self.shelly_state.setdefault(name, {})["switch_on"] = on
+                self._log_switch(name, on)
+                return
+        for dev in self.devices:
+            if self._is_plug(dev) and self._plug_name(dev) == name:
+                if not dev.switchable:
+                    raise PermissionError(f"„{name}“ ist nicht zum Schalten freigegeben (switchable = true).")
+                if self.ecoflow is None:
+                    raise RuntimeError("EcoFlow nicht verbunden")
+                await self.ecoflow.set_plug(dev.sn, on)
+                self.device_state.setdefault(dev.sn, {})["switch_on"] = on
+                self._log_switch(name, on)
+                return
+        raise KeyError(name)
+
+    def _log_switch(self, name: str, on: bool) -> None:
+        msg = f"Steckdose „{name}“ {'eingeschaltet' if on else 'ausgeschaltet'}"
+        if self.ctl is not None:
+            self.ctl.event("info", msg)
+        else:
+            self.storage.add_event("info", msg)
+
+    async def poll_ecoflow_today(self) -> None:
+        """Tageswerte des STREAM-Systems direkt von EcoFlow (alle 15 min)."""
+        stream = next((d for d in self.devices if (self.device_state.get(d.sn, {}).get("kind") or d.kind) == "stream"),
+                      None)
+        if stream is None or self.ecoflow is None or self.sim_devices:
+            return
+        try:
+            if self._eco_main_sn is None:
+                self._eco_main_sn = await self.ecoflow.main_sn(stream.sn)
+            data = await ecoflow_today(self.ecoflow, self._eco_main_sn, self.wall_clock())
+            data["updated"] = self.wall_clock().isoformat()
+            self.eco_today = data
+        except Exception as exc:
+            log.info("EcoFlow-Tageswerte nicht abrufbar: %s", exc)
 
     async def _shelly_run(self) -> None:
         while True:
@@ -548,6 +601,7 @@ class HomeService:
             "house": self._house(),
             "wifi_report": self.last_report(),
             "boost": self._boost_status(),
+            "ecoflow_today": self.eco_today,
             "consumers": self._consumers(energy),
         }
 
@@ -563,6 +617,7 @@ class HomeService:
             st = self.shelly_state.get(d.name, {})
             out.append({
                 "name": d.name, "power_w": st.get("power_w"), "online": st.get("online", False),
+                "switchable": d.switchable, "switch_on": st.get("switch_on"),
                 "error": st.get("error"),
                 "today_kwh": round(energy["today"]["loads"].get(d.name, {}).get("wh", 0.0) / 1000, 2),
                 "today_eur": round(energy["today"]["loads"].get(d.name, {}).get("ct", 0.0) / 100, 2),
@@ -574,6 +629,7 @@ class HomeService:
             st = self.device_state.get(dev.sn, {})
             out.append({
                 "name": name, "power_w": st.get("power_w"), "online": dev.sn not in self.device_error and bool(st),
+                "switchable": dev.switchable, "switch_on": st.get("switch_on"),
                 "error": self.device_error.get(dev.sn),
                 "today_kwh": round(energy["today"]["loads"].get(name, {}).get("wh", 0.0) / 1000, 2),
                 "today_eur": round(energy["today"]["loads"].get(name, {}).get("ct", 0.0) / 100, 2),

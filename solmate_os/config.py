@@ -80,6 +80,7 @@ class HomeDevice:
     name: str = ""
     kind: str = "auto"  # auto | stream | powerstream | smartplug
     watts_scale: float | None = None  # PowerStream liefert 0,1 W → 0.1 (automatisch)
+    switchable: bool = False  # Smart Plug in der HOME-App schaltbar
 
 
 @dataclass
@@ -115,7 +116,8 @@ class HomeConfig:
                 raise ValueError(f"Unbekannter Gerätetyp: {kind!r}")
             h.devices.append(
                 HomeDevice(str(d["sn"]), d.get("name", ""), kind,
-                           float(d["watts_scale"]) if "watts_scale" in d else None)
+                           float(d["watts_scale"]) if "watts_scale" in d else None,
+                           bool(d.get("switchable", False)))
             )
 
         h.shelly_interval_s = max(2.0, float(data.get("shelly_interval_s", h.shelly_interval_s)))
@@ -127,6 +129,7 @@ class HomeConfig:
                 d.get("name", d["host"]), str(d["host"]), role,
                 os.environ.get(d["password_env"]) if d.get("password_env") else d.get("password"),
                 bool(d.get("invert", False)),
+                bool(d.get("switchable", False)),
             ))
 
         w = data.get("waste", {})

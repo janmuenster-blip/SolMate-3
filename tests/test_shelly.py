@@ -93,3 +93,44 @@ def test_shelly_energy(tmp_path):
         st.add_shelly_sample(t0 + timedelta(minutes=i), "Z", 1000.0 if i <= 30 else -200.0)
     e = st.shelly_energy("Z", t0)
     assert round(e["import_wh"]) == 500 + 7 and round(e["export_wh"]) == 100 - 3
+
+
+async def test_switch_shelly_gen2_and_gen1():
+    calls = []
+
+    async def shelly2(_):
+        return web.json_response({"gen": 3})
+
+    async def switch_set(req):
+        calls.append(("gen2", dict(req.query)))
+        return web.json_response({"was_on": True})
+
+    async def shelly1(_):
+        return web.json_response({"type": "SHPLG-S"})
+
+    async def relay(req):
+        calls.append(("gen1", dict(req.query)))
+        return web.json_response({"ison": False})
+
+    a2 = web.Application(); a2.router.add_get("/shelly", shelly2); a2.router.add_get("/rpc/Switch.Set", switch_set)
+    a1 = web.Application(); a1.router.add_get("/shelly", shelly1); a1.router.add_get("/relay/0", relay)
+    s2, s1 = TestServer(a2), TestServer(a1)
+    await s2.start_server(); await s1.start_server()
+    try:
+        async with aiohttp.ClientSession() as session:
+            c2 = ShellyClient(ShellyDevice("Kaffee", f"{s2.host}:{s2.port}"))
+            c2.gen = 3
+            await c2.set_switch(session, False)
+            c1 = ShellyClient(ShellyDevice("Alt", f"{s1.host}:{s1.port}"))
+            c1.gen = 1
+            await c1.set_switch(session, True)
+        assert calls == [("gen2", {"id": "0", "on": "false"}), ("gen1", {"turn": "on"})]
+    finally:
+        await s1.close(); await s2.close()
+
+
+def test_switch_state_parsing():
+    from solmate_os.shelly import switch_state
+    assert switch_state({"switch:0": {"output": False, "apower": 0}}) is False
+    assert switch_state({"relays": [{"ison": True}]}) is True
+    assert switch_state(PRO_3EM) is None

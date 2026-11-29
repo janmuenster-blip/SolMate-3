@@ -129,6 +129,7 @@ interval_s = 60              # wie oft die EcoFlow-Geräte abgefragt werden
 # name = "Kaffeemaschine"
 # sn = "HW52..."
 # kind = "smartplug"
+# switchable = true          # per Tipp auf die Kachel ein/aus
 
 # --- Shelly: aktueller Stromverbrauch (lokal im Heimnetz, ohne Cloud) ---------------------------
 # role = "grid": Zähler am Zählerkasten (Shelly Pro 3EM, 3EM, EM …) → Netzbezug/Einspeisung,
@@ -147,6 +148,7 @@ interval_s = 60              # wie oft die EcoFlow-Geräte abgefragt werden
 # name = "Waschmaschine"
 # host = "192.168.1.41"
 # role = "load"
+# switchable = true          # in der HOME-App per Tipp auf die Kachel schaltbar (nicht für Kühlschränke!)
 
 # --- Müllabfuhr ---------------------------------------------------------------------------------
 # Am einfachsten: den iCal-Link (Abo-Link / .ics-Export) vom Abfallkalender Ihrer Gemeinde eintragen.

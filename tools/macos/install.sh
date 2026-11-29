@@ -132,11 +132,21 @@ PL
 plutil -lint "$TMP_PLIST" >/dev/null
 echo "Richte Hintergrunddienst ein (macOS fragt nach Ihrem Passwort) …"
 sudo launchctl bootout "system/$LABEL" 2>/dev/null || true
+# Warten, bis der alte Dienst wirklich beendet ist (sonst: „Bootstrap failed: 5: Input/output error“)
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  sudo launchctl print "system/$LABEL" >/dev/null 2>&1 || break
+  sleep 1
+done
 sudo cp "$TMP_PLIST" "$PLIST"
 rm -f "$TMP_PLIST"
 sudo chown root:wheel "$PLIST"
 sudo chmod 644 "$PLIST"
-sudo launchctl bootstrap system "$PLIST"
+if ! sudo launchctl bootstrap system "$PLIST" 2>/dev/null; then
+  sleep 3
+  sudo launchctl bootout "system/$LABEL" 2>/dev/null || true
+  sleep 2
+  sudo launchctl bootstrap system "$PLIST" || sudo launchctl kickstart -k "system/$LABEL"
+fi
 
 # --- 4. Zugeklappt wach bleiben -------------------------------------------------------------------
 sudo pmset -a disablesleep 1          # auch zugeklappt nicht schlafen
@@ -145,7 +155,7 @@ sudo pmset -a displaysleep 2          # Bildschirm darf ausgehen
 sudo pmset -a autorestart 1 2>/dev/null || true   # nach Stromausfall starten (nicht jedes Modell)
 
 # --- Ergebnis -------------------------------------------------------------------------------------
-sleep 3
+sleep 8
 NAME="$(scutil --get LocalHostName 2>/dev/null || hostname -s)"
 IP="$(ipconfig getifaddr en0 2>/dev/null || ipconfig getifaddr en1 2>/dev/null || true)"
 IP="${IP:-<IP-des-Mac>}"

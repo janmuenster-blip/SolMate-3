@@ -38,22 +38,25 @@ fi
 
 # --- 1. Python ------------------------------------------------------------------------------------
 PY=""
-for c in python3.13 python3.12 python3.11 python3; do
-  if command -v "$c" >/dev/null 2>&1 && "$c" -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then
+# Stabile Versionen bevorzugen; Vorabversionen (z. B. 3.15.0a2) überspringen – damit läuft nicht einmal pip.
+for c in python3.13 python3.12 python3.14 python3.11 python3; do
+  if command -v "$c" >/dev/null 2>&1 && "$c" -c 'import sys; v = sys.version_info; sys.exit(v < (3, 11) or v.releaselevel != "final")' 2>/dev/null; then
     PY="$(command -v "$c")"
     break
   fi
 done
 if [ -z "$PY" ]; then
-  echo "Python 3.11 oder neuer fehlt."
-  echo "Bitte von https://www.python.org/downloads/macos/ den "macOS 64-bit universal2 installer" laden,"
+  echo "Keine passende Python-Version gefunden (3.11 oder neuer, keine Test-/Vorabversion)."
+  if command -v python3 >/dev/null 2>&1; then echo "Gefunden: $(python3 --version 2>&1)"; fi
+  echo "Bitte von https://www.python.org/downloads/macos/ unter \"Stable Releases\" Python 3.13 laden"
+  echo "(\"macOS 64-bit universal2 installer\"),"
   echo "installieren und dieses Skript erneut starten."
   exit 1
 fi
 echo "Python: $PY ($("$PY" --version))"
 
 cd "$REPO"
-"$PY" -m venv .venv
+"$PY" -m venv --clear .venv   # --clear: alte/kaputte Umgebung (andere Python-Version) ersetzen
 .venv/bin/pip install --quiet --upgrade pip
 .venv/bin/pip install --quiet .
 echo "SolMate OS installiert."

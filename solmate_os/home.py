@@ -20,6 +20,7 @@ from .ecoflow import EcoFlowClient, _find
 from .forecast import SimulatedForecast, SolarForecast
 from .shelly import ShellyClient, ShellyDevice
 from .storage import Storage
+from .tariff import integrate
 from .tariff import summary as tariff_summary
 from .waste import WasteCalendar
 
@@ -247,36 +248,56 @@ class HomeService:
     # --- Zusammenfassung --------------------------------------------------------------------------
 
     def _energy(self) -> dict[str, Any]:
-        """Eigene Erzeugung und Netzbezug für heute und den laufenden Monat (5 min zwischengespeichert)."""
+        """Eigene Erzeugung, Netzbezug und Verbraucher für heute und den laufenden Monat.
+
+        Energie in Wh und – mit dem Arbeitspreis zur jeweiligen Uhrzeit bewertet – in ct
+        (wichtig bei zeitvariablen Tarifen). 5 Minuten zwischengespeichert.
+        """
         now = self.wall_clock()
         if self._energy_cache and now - self._energy_cache[0] < timedelta(minutes=5):
             return self._energy_cache[1]
+        st = self.storage
+        price = self.home.tariff.price_at
         pnow = self.power_clock()
         midnight = pnow.replace(hour=0, minute=0, second=0, microsecond=0)
         month = midnight.replace(day=1)
         has_meter = self.has_grid_meter
         out = {}
         for key, since in (("today", midnight), ("month", month)):
-            own = self.storage.energy(since)["inject_wh"] + self.storage.stream_feed_energy(since)
+            own_wh = own_ct = 0.0
             per_device = {}
+            sources = [st.power_series("samples", "inject_w", since),
+                       st.power_series("stream_samples", "feed_in_w", since)]
             for dev in self.devices:
-                e = self.storage.home_energy(dev.sn, since)
-                per_device[dev.sn] = e
-                own += e["out_wh"]
+                series = st.power_series("home_samples", "out_w", since, dev.sn)
+                sources.append(series)
+                per_device[dev.sn] = {
+                    "out_wh": integrate(series)["pos_wh"],
+                    "pv_wh": integrate(st.power_series("home_samples", "pv_w", since, dev.sn))["pos_wh"],
+                }
+            for series in sources:
+                e = integrate(series, price)
+                own_wh += e["pos_wh"]
+                own_ct += e["pos_ct"]
+            grid: dict[str, float] | None = None
             if self._grid_shellies():  # Shelly am Zählerkasten hat Vorrang
-                grid = {"grid_import_wh": 0.0, "grid_export_wh": 0.0}
+                grid = {"pos_wh": 0.0, "neg_wh": 0.0, "pos_ct": 0.0, "neg_ct": 0.0}
                 for d in self._grid_shellies():
-                    e = self.storage.shelly_energy(d.name, since)
-                    grid["grid_import_wh"] += e["import_wh"]
-                    grid["grid_export_wh"] += e["export_wh"]
-            else:
-                grid = self.storage.grid_energy(since) if has_meter else {}
-            loads = {d.name: self.storage.shelly_energy(d.name, since)["import_wh"]
-                     for d in self.shelly_devices if d.role == "load"}
+                    e = integrate(st.power_series("shelly_samples", "power_w", since, d.name), price)
+                    for k in grid:
+                        grid[k] += e[k]
+            elif has_meter:
+                grid = integrate(st.power_series("stream_samples", "grid_w", since), price)
+            loads = {}
+            if key == "today":  # Verbraucher nur für heute (Shelly misst alle 10 s → viele Werte)
+                for d in self.shelly_devices:
+                    if d.role == "load":
+                        e = integrate(st.power_series("shelly_samples", "power_w", since, d.name), price)
+                        loads[d.name] = {"wh": e["pos_wh"], "ct": e["pos_ct"]}
             out[key] = {
-                "own_wh": own,
-                "import_wh": grid.get("grid_import_wh"),
-                "export_wh": grid.get("grid_export_wh", 0.0),
+                "own_wh": own_wh, "own_ct": own_ct,
+                "import_wh": grid["pos_wh"] if grid else None, "import_ct": grid["pos_ct"] if grid else None,
+                "export_wh": grid["neg_wh"] if grid else 0.0, "export_ct": grid["neg_ct"] if grid else 0.0,
                 "devices": per_device,
                 "loads": loads,
             }
@@ -328,13 +349,26 @@ class HomeService:
             })
         since = pnow.replace(hour=0, minute=0, second=0, microsecond=0)
         actual = []
+        source = "powerstream"
         if powerstreams:
             actual = self.storage.home_history(powerstreams[0]["sn"], since, 200)
             actual = [{"ts": r["ts"], "w": r["pv_w"]} for r in actual if r["pv_w"] is not None]
+        elif self.ctl is not None and self.ctl.last_live is not None:
+            # Kein PowerStream: die Module hängen am SolMate → dessen Solarwerte anzeigen.
+            source = "solmate"
+            live = self.ctl.last_live
+            powerstreams.append({
+                "sn": self.ctl.backend.serial, "name": "SolMate 3", "pv_w": live.pv_w,
+                "pv1_w": None, "pv2_w": None, "out_w": live.inject_w,
+                "today_kwh": round(self.storage.energy(since)["pv_wh"] / 1000, 2),
+                "error": None if self.ctl.online else self.ctl.last_error,
+            })
+            actual = [{"ts": r["ts"], "w": r["pv_w"]} for r in self.storage.history(since, 200) if r["pv_w"] is not None]
         if self.forecast:
             self.forecast.recompute(pnow)
         return {
             "powerstreams": powerstreams,
+            "source": source,
             "actual": actual,
             "forecast": self.forecast.data if self.forecast else None,
             "forecast_error": self.forecast.error if self.forecast else None,
@@ -356,7 +390,7 @@ class HomeService:
             "solar": self._solar(energy),
             "tariff": tariff_summary(
                 self.home.tariff, self.storage.meter_readings(), energy["today"], energy["month"],
-                pnow.date(), day_fraction,
+                pnow.date(), day_fraction, wall,
             ),
             "has_smart_meter": self.has_grid_meter,
             "house": self._house(),
@@ -375,7 +409,9 @@ class HomeService:
             st = self.shelly_state.get(d.name, {})
             out.append({
                 "name": d.name, "power_w": st.get("power_w"), "online": st.get("online", False),
-                "error": st.get("error"), "today_kwh": round(energy["today"]["loads"].get(d.name, 0.0) / 1000, 2),
+                "error": st.get("error"),
+                "today_kwh": round(energy["today"]["loads"].get(d.name, {}).get("wh", 0.0) / 1000, 2),
+                "today_eur": round(energy["today"]["loads"].get(d.name, {}).get("ct", 0.0) / 100, 2),
             })
         return out
 

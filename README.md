@@ -110,6 +110,9 @@ iPad Pro 9,7" mit iPadOS 16, quer passt alles ohne Scrollen auf einen Bildschirm
    übernehmen: Arbeitspreis, Grundpreis, Abschlag, Beginn des Abrechnungsjahres und Zählerstand zu diesem Datum.
    Zählerstände trägt man dann in der Hausansicht ein (gleich wie in der EnBW-App) – daraus entsteht die Hochrechnung.
    Der Button „EnBW-App öffnen“ führt zu „Mein EnBW“ (Ziel über `app_url` änderbar).
+   **Zeitvariable Tarife** (z. B. günstig 0–6 und 10–16 Uhr) werden mit `[[home.tariff.prices]]` eingetragen: Kosten und
+   Ersparnis werden dann mit dem Preis der jeweiligen Uhrzeit gerechnet, die Hausansicht zeigt den aktuellen Preis,
+   wann er wechselt, und was jede Shelly-Steckdose heute gekostet hat. `billing = "monthly"` für Monatsabrechnung.
 
 **Aufs iPad:** In Safari `http://<ip>:8080/haus` öffnen → Teilen → **„Zum Home-Bildschirm“**. Für den Dauerbetrieb unter
 Einstellungen → Anzeige & Helligkeit → Automatische Sperre „Nie“ wählen und das iPad am Netzteil lassen

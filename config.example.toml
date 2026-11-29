@@ -186,3 +186,22 @@ deposit_eur_month = 0         # monatlicher Abschlag in €
 # meter_start_kwh = 12345.6   # Zählerstand zu diesem Datum
 # feed_in_ct_kwh = 0          # Einspeisevergütung (Balkonkraftwerk meist 0)
 # app_url = "https://www.enbw.com/mein-enbw"   # Ziel des Buttons „EnBW-App öffnen“
+# billing = "monthly"         # Abrechnung je Kalendermonat (statt Jahresabrechnung mit Abschlag)
+#
+# Zeitvariabler Tarif: Arbeitspreis je Tageszeit (überschreibt price_ct_kwh), z. B.:
+# [[home.tariff.prices]]
+# from = "00:00"
+# to = "06:00"
+# ct_kwh = 32.81
+# [[home.tariff.prices]]
+# from = "06:00"
+# to = "10:00"
+# ct_kwh = 38.79
+# [[home.tariff.prices]]
+# from = "10:00"
+# to = "16:00"
+# ct_kwh = 32.81
+# [[home.tariff.prices]]
+# from = "16:00"
+# to = "24:00"
+# ct_kwh = 38.79

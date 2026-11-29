@@ -8,7 +8,7 @@ from solmate_os.forecast import ForecastConfig, Plane, build_forecast
 from solmate_os.home import HomeService, parse_device
 from solmate_os.simulator import SimulatedSolMate
 from solmate_os.storage import Storage
-from solmate_os.tariff import Tariff, period_costs, year_projection
+from solmate_os.tariff import PricePeriod, Tariff, integrate, period_costs, year_projection
 from solmate_os.waste import DEFAULT_TYPES, WasteCalendar, WasteRule, classify, parse_ics, summarize
 from solmate_os.web import create_app
 
@@ -100,7 +100,8 @@ def test_forecast_build():
 def test_tariff_math():
     t = Tariff(price_ct_kwh=40, base_eur_month=15.2083, deposit_eur_month=100,
                contract_start=date(2026, 1, 1), meter_start_kwh=10000)
-    c = period_costs(t, import_wh=2000, own_wh=3000, export_wh=500, days=1)
+    c = period_costs(t, {"import_wh": 2000, "import_ct": 80, "own_wh": 3000, "own_ct": 120,
+                         "export_wh": 500, "export_ct": 20}, days=1)
     assert c["energy_eur"] == 0.8 and c["saved_eur"] == 1.0 and c["base_eur"] == 0.5
     p = year_projection(t, [{"day": "2026-07-02", "kwh": 11000}], date(2026, 7, 10))
     assert p["per_day_kwh"] == round(1000 / 182, 2)
@@ -185,3 +186,55 @@ def test_stuttgart_format():
         by.setdefault(classify(title, DEFAULT_TYPES), []).append(d)
     assert by == {"rest": [date(2026, 11, 24)], "papier": [date(2026, 11, 26)],
                   "gelb": [date(2026, 12, 3)], None: [date(2026, 11, 25)]}  # Bio nur, wenn eingerichtet
+
+
+def enbw_tariff():
+    """Zeitvariabler EnBW-Tarif: 00–06 und 10–16 Uhr günstig, 06–10 und 16–24 Uhr teuer, monatliche Abrechnung."""
+    return HomeConfig.from_dict({"tariff": {
+        "base_eur_month": 13.47, "billing": "monthly",
+        "prices": [
+            {"from": "00:00", "to": "06:00", "ct_kwh": 32.81},
+            {"from": "06:00", "to": "10:00", "ct_kwh": 38.79},
+            {"from": "10:00", "to": "16:00", "ct_kwh": 32.81},
+            {"from": "16:00", "to": "24:00", "ct_kwh": 38.79},
+        ],
+    }}).tariff
+
+
+def test_time_of_use_tariff():
+    t = enbw_tariff()
+    assert t.configured and t.time_of_use and t.billing == "monthly"
+    assert t.price_at(datetime(2026, 11, 29, 5, 59)) == 32.81
+    assert t.price_at(datetime(2026, 11, 29, 6, 0)) == 38.79
+    assert t.price_at(datetime(2026, 11, 29, 13, 0)) == 32.81
+    assert t.price_at(datetime(2026, 11, 29, 23, 59, 30)) == 38.79
+    assert round(t.average_ct(), 2) == 35.8  # je 12 h günstig/teuer
+    sch = t.schedule(datetime(2026, 11, 29, 13, 20))
+    assert (sch["now_ct"], sch["now_level"], sch["until"], sch["next_ct"]) == (32.81, "low", "16:00", 38.79)
+    assert [g["to"] for g in sch["segments"]] == ["06:00", "10:00", "16:00", "24:00"]
+    assert t.schedule(datetime(2026, 11, 29, 22, 0))["until"] == "00:00"
+
+
+def test_integrate_with_time_of_use():
+    t = enbw_tariff()
+    # 1 kW von 15:00 bis 17:00 (lokal, ohne Zone): je 1 kWh günstig und teuer
+    rows = [((datetime(2026, 11, 29, 15) + timedelta(minutes=m)).isoformat(), 1000.0) for m in range(0, 121)]
+    e = integrate(rows, t.price_at)
+    assert round(e["pos_wh"]) == 2000 and round(e["pos_ct"], 2) == round(32.81 + 38.79, 2)
+    c = period_costs(t, {"import_wh": e["pos_wh"], "import_ct": e["pos_ct"], "own_wh": 0}, days=1)
+    assert c["energy_eur"] == 0.72 and c["base_eur"] == 0.44  # 13,47 € · 12 / 365
+
+
+async def test_home_shelly_load_costs(tmp_path):
+    cfg = Config()
+    cfg.home = HomeConfig.from_dict({"tariff": {"prices": [{"from": "00:00", "to": "24:00", "ct_kwh": 30}]}})
+    storage = Storage(tmp_path / "db")
+    sim = SimulatedSolMate(seed=1)
+    ctl = Controller(cfg, sim, storage)
+    home = HomeService(cfg, storage, ctl)
+    now = home.power_clock()
+    start = now.replace(hour=0, minute=5, second=0, microsecond=0)
+    for m in range(61):  # 1 h lang 2 kW am Kühlschrank-Plug
+        storage.add_shelly_sample(start + timedelta(minutes=m), "Kühlschrank", 2000.0)
+    cons = {c["name"]: c for c in home.summary()["consumers"]}
+    assert cons["Kühlschrank"]["today_kwh"] == 2.0 and cons["Kühlschrank"]["today_eur"] == 0.6

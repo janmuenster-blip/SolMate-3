@@ -11,7 +11,7 @@ from typing import Any
 
 from .forecast import ForecastConfig, Plane
 from .shelly import ShellyDevice
-from .tariff import Tariff
+from .tariff import PricePeriod, Tariff
 from .waste import DEFAULT_TYPES, WasteRule, WasteType
 
 
@@ -142,7 +142,14 @@ class HomeConfig:
             feed_in_ct_kwh=float(t.get("feed_in_ct_kwh", 0)),
             app_url=t.get("app_url", Tariff.app_url),
             customer_number=str(t.get("customer_number", "")),
+            billing=t.get("billing", "yearly"),
+            prices=[
+                PricePeriod(parse_hhmm(str(p["from"])), parse_hhmm(str(p["to"])), float(p["ct_kwh"]))
+                for p in t.get("prices", [])
+            ],
         )
+        if h.tariff.billing not in ("yearly", "monthly"):
+            raise ValueError("Tarif: billing muss \"yearly\" oder \"monthly\" sein")
         return h
 
 

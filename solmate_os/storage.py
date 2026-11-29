@@ -160,6 +160,22 @@ class Storage:
             out["import_wh" if e > 0 else "export_wh"] += abs(e)
         return {k: round(v, 1) for k, v in out.items()}
 
+    _SERIES = {
+        ("samples", "inject_w"), ("stream_samples", "feed_in_w"), ("stream_samples", "grid_w"),
+        ("home_samples", "out_w"), ("home_samples", "pv_w"), ("shelly_samples", "power_w"),
+    }
+
+    def power_series(self, table: str, column: str, since: datetime, key: str | None = None) -> list[tuple[str, float]]:
+        """Zeitreihe (ts, W) einer Messgröße; ``key`` filtert Gerät (home_samples.sn / shelly_samples.name)."""
+        if (table, column) not in self._SERIES:
+            raise ValueError(f"unbekannte Zeitreihe {table}.{column}")
+        sql = f"SELECT ts, {column} FROM {table} WHERE ts >= ?"
+        params: list[Any] = [since.astimezone(timezone.utc).isoformat()]
+        if key is not None:
+            sql += " AND " + ("sn" if table == "home_samples" else "name") + " = ?"
+            params.append(key)
+        return [(r[0], r[1]) for r in self.db.execute(sql + " ORDER BY ts", params)]
+
     def set_meter_reading(self, day: str, kwh: float) -> None:
         self.db.execute("INSERT OR REPLACE INTO meter_readings VALUES (?, ?)", (day, kwh))
         self.db.commit()

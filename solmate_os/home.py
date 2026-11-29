@@ -361,6 +361,12 @@ class HomeService:
             out.append({
                 "name": "SolMate 3", "kind": "solmate", "soc_percent": l.soc_percent, "pv_w": l.pv_w,
                 "out_w": l.inject_w, "battery_w": l.battery_w, "online": ctl.online,
+                "error": None if ctl.online else ctl.last_error,
+            })
+        elif ctl is not None:  # noch nie erreicht (z. B. beim Start offline): trotzdem anzeigen
+            out.append({
+                "name": "SolMate 3", "kind": "solmate", "soc_percent": None, "pv_w": None,
+                "out_w": None, "battery_w": None, "online": False, "error": ctl.last_error,
             })
         if ctl is not None and ctl.cfg.ecoflow_mode != "off":
             s = ctl.last_stream

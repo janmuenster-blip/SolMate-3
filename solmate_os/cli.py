@@ -68,7 +68,13 @@ def make_ecoflow_client(cfg: Config) -> EcoFlowClient:
 async def run_service(cfg: Config) -> None:
     backend = make_backend(cfg)
     storage = Storage(cfg.db_path)
-    await backend.start()
+    try:
+        await backend.start()
+    except Exception as exc:
+        # SolMate nicht erreichbar (offline, Kabel/WLAN weg): Dienst trotzdem starten. Die Regelung
+        # versucht es mit wachsendem Abstand erneut; Hausansicht (Müll, Steckdosen, Tarif …) läuft weiter.
+        logging.warning("SolMate beim Start nicht erreichbar, neuer Versuch läuft im Hintergrund: %s", exc)
+        storage.add_event("warn", f"SolMate beim Start nicht erreichbar: {exc}")
     stream = make_stream(cfg, backend)
     if stream is not None:
         await stream.start()

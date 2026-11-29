@@ -63,3 +63,10 @@ def test_load_env_file(tmp_path, monkeypatch):
     assert os.environ["ECOFLOW_ACCESS_KEY"] == "abc"         # letzte gültige Zeile gilt, leere übersprungen
     assert os.environ["SHELLY_PASSWORD"] == "x y"
     assert os.environ["SOLMATE_PASSWORD"] == "gesetzt"        # vorhandene Variable hat Vorrang
+
+
+def test_live_values_ac_charging_from_grid():
+    """Echter SolMate 3, 29.11.2026 15:28 (günstiger Tarif): kein PV, system_power negativ = Laden aus dem Netz."""
+    v = LiveValues.from_api({"pv_power": 0.0, "offgrid_power": 0, "battery_state": 0.70, "system_power": -1153.0,
+                             "grid_mode": "on_grid", "temperature": 20.5})
+    assert (v.pv_w, v.inject_w, v.battery_w, v.soc_percent) == (0.0, -1153.0, 1153.0, 70.0)

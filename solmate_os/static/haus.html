@@ -312,6 +312,7 @@ function renderBatteries(list) {
     const color = p == null ? "var(--muted)" : p < 20 ? "var(--bad)" : p < 40 ? "var(--warn)" : "var(--good)";
     let state = "";
     if (!b.online) state = `<span class="off">offline</span>`;
+    else if (b.battery_w > 5 && b.out_w < -5) state = `🔌 lädt aus dem Netz ${fmt(-b.out_w)} W`;
     else if (b.battery_w > 5) state = `⚡ lädt ${fmt(b.battery_w)} W`;
     else if (b.battery_w < -5) state = `entlädt ${fmt(-b.battery_w)} W`;
     else state = "Ruhe";

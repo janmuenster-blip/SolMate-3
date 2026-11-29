@@ -41,19 +41,11 @@ class LiveValues:
         if soc <= 1.0:
             soc *= 100.0
         temp = raw.get("temperature")
-        pv = _num(raw, "pv_power")
-        inject = _num(raw, "inject_power")
-        if isinstance(raw.get("battery_flow"), (int, float)):
-            battery = float(raw["battery_flow"])
-        else:
-            # Manche Firmware (lokale Schnittstelle) liefert kein battery_flow: aus der Bilanz ableiten.
-            # Solar = Einspeisung + Inselbetrieb + Akku  →  Akku = Solar − Einspeisung − Inselbetrieb
-            battery = pv - inject - _num(raw, "offgrid_power")
         return cls(
             timestamp=now or datetime.now(timezone.utc),
-            pv_w=pv,
-            inject_w=inject,
-            battery_w=battery,
+            pv_w=_num(raw, "pv_power"),
+            inject_w=_num(raw, "inject_power"),
+            battery_w=_num(raw, "battery_flow"),
             soc_percent=round(max(0.0, min(100.0, soc)), 1),
             temperature_c=float(temp) if isinstance(temp, (int, float)) else None,
             raw=dict(raw),

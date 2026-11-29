@@ -6,13 +6,13 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="Haus">
+<meta name="apple-mobile-web-app-title" content="HOME">
 <meta name="theme-color" content="#eef1f5" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#0f1217" media="(prefers-color-scheme: dark)">
 <link rel="apple-touch-icon" href="/icon-180.png">
 <link rel="icon" type="image/png" href="/icon-192.png">
 <link rel="manifest" href="/haus.webmanifest">
-<title>Hausansicht</title>
+<title>HOME</title>
 <style>
   :root {
     --bg: #eef1f5; --card: #ffffff; --text: #1b2130; --muted: #6a7386; --line: #e1e5ec; --soft: #f4f6f9;
@@ -457,7 +457,7 @@ function renderCosts(t, hasMeter) {
 function render(d) {
   data = d;
   $("title").textContent = d.title;
-  document.title = d.title;
+  document.title = "HOME";
   const fc = d.solar.forecast;
   $("weather").hidden = !(fc && fc.weather);
   if (fc && fc.weather) { $("wico").textContent = fc.weather.icon; $("wtemp").textContent = `${fmt(fc.weather.temp_c, 1)} °C`; $("wtext").textContent = fc.weather.text; }

@@ -1,6 +1,6 @@
 {
-  "name": "Hausansicht",
-  "short_name": "Haus",
+  "name": "HOME",
+  "short_name": "HOME",
   "description": "Müllabfuhr, Akkus, Solar-Prognose und Stromkosten auf einen Blick",
   "lang": "de",
   "start_url": "/haus",

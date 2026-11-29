@@ -85,6 +85,25 @@ def parse_device(dev: HomeDevice, raw: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def sum_series(series: list[list[tuple[str, float | None]]], bucket_min: int = 5) -> list[dict[str, Any]]:
+    """Mehrere Leistungs-Zeitreihen (unterschiedliche Abfrageintervalle) zu einer Summenkurve.
+
+    Je Zeitreihe wird pro Intervall (Standard 5 min) gemittelt, dann über alle Reihen summiert.
+    """
+    buckets: dict[datetime, float] = {}
+    for rows in series:
+        acc: dict[datetime, list[float]] = {}
+        for ts, w in rows:
+            if w is None:
+                continue
+            t = datetime.fromisoformat(ts)
+            b = t.replace(minute=t.minute - t.minute % bucket_min, second=0, microsecond=0)
+            acc.setdefault(b, []).append(float(w))
+        for b, values in acc.items():
+            buckets[b] = buckets.get(b, 0.0) + sum(values) / len(values)
+    return [{"ts": (b + timedelta(minutes=bucket_min / 2)).isoformat(), "w": round(w, 1)} for b, w in sorted(buckets.items())]
+
+
 class SimulatedDevices:
     """Weitere EcoFlow-Geräte für den Simulator: ein Stream AC Pro und ein PowerStream."""
 
@@ -364,6 +383,18 @@ class HomeService:
             })
         return out
 
+    def _solar_sources(self) -> list[dict[str, Any]]:
+        """Momentane Solarleistung der Geräte, die laut solar_source zählen."""
+        ps = [{"pv_w": self.device_state.get(d.sn, {}).get("pv_w")} for d in self.devices
+              if self.device_state.get(d.sn, {}).get("kind", d.kind) == "powerstream"]
+        mode = self.home.solar_source
+        if mode == "auto":
+            mode = "powerstream" if ps else "solmate"
+        out = ps if mode in ("powerstream", "sum") else []
+        if mode in ("solmate", "sum") and self.ctl is not None and self.ctl.last_live is not None:
+            out.append({"pv_w": self.ctl.last_live.pv_w})
+        return out
+
     def _solar(self, energy: dict[str, Any]) -> dict[str, Any]:
         pnow = self.power_clock()
         powerstreams = []
@@ -380,14 +411,15 @@ class HomeService:
                 "error": self.device_error.get(dev.sn),
             })
         since = pnow.replace(hour=0, minute=0, second=0, microsecond=0)
-        actual = []
-        source = "powerstream"
-        if powerstreams:
-            actual = self.storage.home_history(powerstreams[0]["sn"], since, 200)
-            actual = [{"ts": r["ts"], "w": r["pv_w"]} for r in actual if r["pv_w"] is not None]
-        elif self.ctl is not None and self.ctl.last_live is not None:
-            # Kein PowerStream: die Module hängen am SolMate → dessen Solarwerte anzeigen.
-            source = "solmate"
+        mode = self.home.solar_source
+        has_solmate = self.ctl is not None and self.ctl.last_live is not None
+        if mode == "auto":
+            mode = "powerstream" if powerstreams else "solmate"
+        if mode == "solmate":
+            powerstreams = []
+        series = [self.storage.power_series("home_samples", "pv_w", since, p["sn"]) for p in powerstreams]
+        if has_solmate and mode in ("solmate", "sum"):
+            # SolMate als Solarquelle (eigene Module) – bei "sum" zusätzlich zum PowerStream.
             live = self.ctl.last_live
             powerstreams.append({
                 "sn": self.ctl.backend.serial, "name": "SolMate 3", "pv_w": live.pv_w,
@@ -395,7 +427,10 @@ class HomeService:
                 "today_kwh": round(self.storage.energy(since)["pv_wh"] / 1000, 2),
                 "error": None if self.ctl.online else self.ctl.last_error,
             })
-            actual = [{"ts": r["ts"], "w": r["pv_w"]} for r in self.storage.history(since, 200) if r["pv_w"] is not None]
+            series.append(self.storage.power_series("samples", "pv_w", since))
+        kinds = {("solmate" if p["name"] == "SolMate 3" else "powerstream") for p in powerstreams}
+        source = "both" if len(kinds) > 1 else (kinds.pop() if kinds else "powerstream")
+        actual = sum_series(series)
         if self.forecast:
             self.forecast.recompute(pnow)
         return {
@@ -461,14 +496,15 @@ class HomeService:
     def _house(self) -> dict[str, Any]:
         """Momentaufnahme fürs ganze Haus: Solar aller Geräte, Verbrauch und Netz (Smart Meter)."""
         ctl = self.ctl
-        solar = 0.0
-        if ctl is not None and ctl.last_live is not None:
-            solar += ctl.last_live.pv_w
         stream = ctl.last_stream if ctl is not None and not ctl.stream_error else None
+        # Solar nach derselben Regel wie die Solar-Kachel (kein Doppelzählen gemeinsamer Module)
+        solar = sum(p.get("pv_w") or 0.0 for p in self._solar_sources())
         if stream is not None and stream.pv_w is not None:
             solar += stream.pv_w
         for dev in self.devices:
-            solar += self.device_state.get(dev.sn, {}).get("pv_w") or 0.0
+            st = self.device_state.get(dev.sn, {})
+            if st.get("kind") == "stream":
+                solar += st.get("pv_w") or 0.0
         house = {
             "solar_w": round(solar),
             "load_w": stream.load_w if stream else None,

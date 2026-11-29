@@ -161,7 +161,7 @@ class Storage:
         return {k: round(v, 1) for k, v in out.items()}
 
     _SERIES = {
-        ("samples", "inject_w"), ("stream_samples", "feed_in_w"), ("stream_samples", "grid_w"),
+        ("samples", "inject_w"), ("samples", "pv_w"), ("stream_samples", "feed_in_w"), ("stream_samples", "grid_w"),
         ("home_samples", "out_w"), ("home_samples", "pv_w"), ("shelly_samples", "power_w"),
     }
 

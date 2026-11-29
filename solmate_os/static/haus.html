@@ -326,13 +326,16 @@ function W(v) { return v == null ? "–" : `${fmt(v)}<span class="unit">W</span>
 
 function renderSolar(s, deviceTime) {
   const ps = s.powerstreams, fc = s.forecast;
-  $("solartitle").textContent = s.source === "solmate" ? "Solar · SolMate" : "Solar · PowerStream";
+  $("solartitle").textContent = s.source === "both" ? "Solar · PowerStream + SolMate"
+    : s.source === "solmate" ? "Solar · SolMate" : "Solar · PowerStream";
   const pv = ps.length ? ps.reduce((a, p) => a + (p.pv_w || 0), 0) : null;
   const out = ps.length ? ps.reduce((a, p) => a + (p.out_w || 0), 0) : null;
   const today = ps.length ? ps.reduce((a, p) => a + (p.today_kwh || 0), 0) : null;
   $("pvnow").innerHTML = W(pv);
   const p0 = ps[0];
-  $("pvsplit").textContent = p0 && (p0.pv1_w != null || p0.pv2_w != null) ? `PV1 ${fmt(p0.pv1_w)} W · PV2 ${fmt(p0.pv2_w)} W` : (ps.length ? "" : "kein PowerStream eingerichtet");
+  $("pvsplit").textContent = ps.length > 1 ? ps.map(p => `${p.name.replace(" 3", "")} ${fmt(p.pv_w)} W`).join(" · ")
+    : p0 && (p0.pv1_w != null || p0.pv2_w != null) ? `PV1 ${fmt(p0.pv1_w)} W · PV2 ${fmt(p0.pv2_w)} W`
+    : (ps.length ? "" : "keine Solar-Geräte eingerichtet");
   $("pvout").innerHTML = W(out);
   $("pvfcnow").textContent = fc && fc.now_w != null ? `Prognose jetzt ${fmt(fc.now_w)} W` : "";
   $("pvtoday").innerHTML = kwh(today);

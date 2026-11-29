@@ -95,6 +95,9 @@ retention_days = 365
 [home]
 title = "Unser Haus"
 interval_s = 60              # wie oft die EcoFlow-Geräte abgefragt werden
+# Welches Gerät die Solarerzeugung misst (wichtig, wenn dieselben Module an PowerStream UND SolMate hängen):
+# auto = PowerStream, falls vorhanden, sonst SolMate | powerstream | solmate | sum (nur bei getrennten Modulen)
+# solar_source = "auto"
 
 # Weitere EcoFlow-Geräte (gleiche Schlüssel wie unter [ecoflow]). Seriennummern: solmate-os ecoflow-devices
 # Der Stream aus [ecoflow] erscheint automatisch und muss hier nicht noch einmal stehen.

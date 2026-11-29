@@ -270,3 +270,32 @@ async def test_home_ecoflow_plugs_are_consumers(tmp_path):
     assert s["solar"]["powerstreams"][0]["pv_w"] == 144.0 and s["solar"]["powerstreams"][0]["out_w"] == 144.0
     assert s["consumers"] == [{"name": "Kühlschrank", "power_w": 27.0, "online": True, "error": None,
                                "today_kwh": 0.0, "today_eur": 0.0}]
+
+
+def test_sum_series_combines_devices():
+    from solmate_os.home import sum_series
+    t0 = datetime(2026, 11, 29, 12, 0, tzinfo=timezone.utc)
+    ps = [((t0 + timedelta(minutes=m)).isoformat(), 140.0) for m in range(0, 10)]          # 1-min-Takt
+    sol = [((t0 + timedelta(seconds=30 * i)).isoformat(), 80.0 + i % 2 * 10) for i in range(20)]  # 30-s-Takt
+    out = sum_series([ps, sol])
+    assert [o["w"] for o in out] == [225.0, 225.0] and out[0]["ts"].startswith("2026-11-29T12:02:30")
+
+
+async def test_solar_source_avoids_double_counting(tmp_path):
+    """Ein Modulsatz (2 × 400 W) an PowerStream und SolMate: standardmäßig zählt nur der PowerStream."""
+    class FakeEcoFlow:
+        async def quota_all(self, sn):
+            return {"20_1.pv1InputWatts": 720, "20_1.pv2InputWatts": 720, "20_1.invOutputWatts": 1440, "20_1.batSoc": 0}
+
+    for source, expected in (("auto", ["PowerStream"]), ("solmate", ["SolMate 3"]), ("sum", ["PowerStream", "SolMate 3"])):
+        cfg = Config()
+        cfg.home = HomeConfig.from_dict({"solar_source": source, "devices": [{"name": "PowerStream", "sn": "HW51"}]})
+        storage = Storage(tmp_path / f"{source}.db")
+        sim = SimulatedSolMate(seed=1)
+        ctl = Controller(cfg, sim, storage)
+        await ctl.tick()
+        home = HomeService(cfg, storage, ctl, ecoflow=FakeEcoFlow())
+        home.sim_devices = None
+        home.devices = cfg.home.devices
+        await home.poll_devices()
+        assert [p["name"] for p in home.summary()["solar"]["powerstreams"]] == expected, source

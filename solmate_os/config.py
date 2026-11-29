@@ -56,6 +56,9 @@ class HomeDevice:
 class HomeConfig:
     title: str = "Unser Haus"
     interval_s: float = 60.0
+    # Welches Gerät die Solarerzeugung misst: auto (PowerStream, sonst SolMate) | powerstream | solmate |
+    # sum (nur wenn PowerStream und SolMate *getrennte* Module haben – sonst doppelt gezählt)
+    solar_source: str = "auto"
     devices: list[HomeDevice] = field(default_factory=list)
     shelly: list[ShellyDevice] = field(default_factory=list)
     shelly_interval_s: float = 10.0
@@ -71,6 +74,9 @@ class HomeConfig:
         h = cls()
         h.title = data.get("title", h.title)
         h.interval_s = max(30.0, float(data.get("interval_s", h.interval_s)))
+        h.solar_source = data.get("solar_source", h.solar_source)
+        if h.solar_source not in ("auto", "powerstream", "solmate", "sum"):
+            raise ValueError("solar_source muss auto, powerstream, solmate oder sum sein")
         for d in data.get("devices", []):
             kind = d.get("kind", "auto")
             if kind not in ("auto", "stream", "powerstream", "smartplug"):

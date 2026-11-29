@@ -293,8 +293,14 @@ Zum Ausprobieren ohne Geräte: in `config.toml` `[device] mode = "simulator"` un
   den Rest deckt im Zusammenspiel der Stream. Höhere Werte gehen nur kurzzeitig über den Boost.
 - **Lokale Schnittstelle (Firmware 1.2.6):** liefert `system_power` statt `inject_power` und kein `battery_flow`.
   Einspeisung = `system_power` (abgeglichen mit der SolMate-App), Akku = Solar − Einspeisung.
-- Am echten Gerät bisher nur lesend getestet (Firmware 1.2.6, lokale Verbindung). Steuerung und Boost sind am echten
-  Gerät noch ungetestet – beim ersten Einsatz die Werte mit der SolMate-App vergleichen.
+- Am echten SolMate 3 (Firmware 1.2.6, lokal per WLAN) geprüft: Live-Werte (abgeglichen mit der SolMate-App),
+  Einstellungen lesen, **Boost-Einspeisung starten/beenden**. Noch ungetestet: Regelautomatik (Zeitplan, Zusammenspiel
+  mit dem Stream) und Günstig-Laden im scharfen Modus – beim ersten Einsatz mit der SolMate-App vergleichen.
+- Boost-Befehle: `set_boost_injection` und `set_boost_charging` erwarten `{"set_time": s, "wattage": W}`. Die
+  Selbstbeschreibung des Geräts (`get_api_info`) nennt für den Einspeise-Boost fälschlich `set_wattage`.
+- STREAM (EcoFlow-API): Einspeiseleistung lässt sich nicht vorgeben – nur Betriebsmodus (Eigenverbrauch/KI),
+  Einspeisung an/aus und Reserve. Den „benutzerdefinierten Modus“ kann die API nicht wieder einschalten, deshalb
+  verändert SolMate OS den Stream nicht.
 
 ## Lizenz
 

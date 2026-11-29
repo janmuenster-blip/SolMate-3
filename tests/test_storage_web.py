@@ -37,7 +37,8 @@ async def test_api_roundtrip(tmp_path):
         assert (await client.get("/api/history")).status == 200
         assert (await client.get("/api/energy")).status == 200
         assert len(await (await client.get("/api/events")).json()) >= 1
-        assert "SolMate OS" in await (await client.get("/")).text()
+        page = await (await client.get("/")).text()
+        assert "SolMate 3" in page and "Günstig-Laden" in page and "‹ HOME" in page
 
 
 def test_live_values_firmware_1_2_local():
@@ -70,3 +71,21 @@ def test_live_values_ac_charging_from_grid():
     v = LiveValues.from_api({"pv_power": 0.0, "offgrid_power": 0, "battery_state": 0.70, "system_power": -1153.0,
                              "grid_mode": "on_grid", "temperature": 20.5})
     assert (v.pv_w, v.inject_w, v.battery_w, v.soc_percent) == (0.0, -1153.0, 1153.0, 70.0)
+
+
+async def test_charging_settings_api_persist(tmp_path):
+    cfg = Config.from_dict({"charging": {"enabled": False}})
+    st = Storage(tmp_path / "db")
+    ctl = Controller(cfg, SimulatedSolMate(seed=1), st)
+    await ctl.tick()
+    async with TestClient(TestServer(create_app(ctl))) as client:
+        r = await client.post("/api/charging", json={"enabled": True, "dry_run": True, "target_percent": 90})
+        ch = (await r.json())["charging"]
+        assert r.status == 200 and ch["enabled"] and ch["dry_run"] and ch["target_percent"] == 90
+        assert (await client.post("/api/charging", json={"enabled": "ja"})).status == 400
+        info = await (await client.get("/api/solmate")).json()
+        assert info["info"]["serial"] == "SIM-0001"
+    # nach Neustart (neuer Controller, gleiche Datenbank) bleiben die Einstellungen erhalten
+    cfg2 = Config.from_dict({"charging": {"enabled": False}})
+    ctl2 = Controller(cfg2, SimulatedSolMate(seed=1), st)
+    assert cfg2.charging.enabled and cfg2.charging.target_percent == 90

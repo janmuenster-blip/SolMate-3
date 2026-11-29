@@ -114,8 +114,12 @@ class Controller:
         self.boost_total_s = 0
         self.boost_sent_w = 0.0
         self.boost_note: str | None = None
+        self._apply_charging_overrides(storage.get_setting("charging") or {})
+        self.solmate_info: dict[str, Any] | None = None
+        self.solmate_info_at: datetime | None = None
         self.charge_plan: ChargePlan | None = None
         self.charge_active = False
+        self._charge_was_dry = True
         self.charge_sent_until: datetime | None = None
         self._task: asyncio.Task | None = None
         self._wake = asyncio.Event()
@@ -241,6 +245,62 @@ class Controller:
             self.last_decision = decision
             await self._apply(decision.min_w, decision.max_w, self.cfg.reserve_percent, decision.reason)
 
+    # --- Günstig-Laden: Einstellungen aus der App ---------------------------------------------------
+
+    CHARGING_KEYS = ("enabled", "dry_run", "target_percent")
+
+    def _apply_charging_overrides(self, values: dict[str, Any]) -> None:
+        c = self.cfg.charging
+        if isinstance(values.get("enabled"), bool):
+            c.enabled = values["enabled"]
+        if isinstance(values.get("dry_run"), bool):
+            c.dry_run = values["dry_run"]
+        t = values.get("target_percent")
+        if isinstance(t, (int, float)) and not isinstance(t, bool):
+            c.target_percent = max(50.0, min(100.0, float(t)))
+
+    async def update_charging(self, values: dict[str, Any]) -> None:
+        """Einstellungen aus der App übernehmen und dauerhaft speichern (überschreiben die config.toml)."""
+        values = {k: v for k, v in values.items() if k in self.CHARGING_KEYS}
+        async with self._lock:
+            was_active = self.charge_active
+            self._apply_charging_overrides(values)
+            stored = {**(self.storage.get_setting("charging") or {}), **values}
+            self.storage.set_setting("charging", stored)
+            c = self.cfg.charging
+            if was_active and (not c.enabled or c.dry_run):  # laufendes echtes Laden sauber beenden
+                if not self._charge_was_dry:
+                    try:
+                        await self.backend.set_boost_charging(0, 0)
+                    except Exception as exc:
+                        self.event("warn", f"Günstig-Laden ließ sich nicht beenden: {exc}")
+                self.charge_active = False
+                self.charge_sent_until = None
+            self.event("info", "Günstig-Laden: " + ("aus" if not c.enabled else
+                       f"an, Ziel {c.target_percent:.0f} %" + (" (Probemodus)" if c.dry_run else " (aktiv)")))
+        self.poke()
+
+    async def solmate_details(self, max_age_s: float = 600) -> dict[str, Any]:
+        """Firmware, IP, WLAN-Signal, Lade-Boost – vom Gerät, 10 min zwischengespeichert."""
+        now = datetime.now(timezone.utc)
+        if self.solmate_info and self.solmate_info_at and (now - self.solmate_info_at).total_seconds() < max_age_s:
+            return self.solmate_info
+        info: dict[str, Any] = {}
+        try:
+            info["info"] = await self.backend.get_info()
+        except Exception as exc:
+            info["error"] = str(exc)
+        request = getattr(self.backend, "request", None)
+        if request is not None:
+            for key, route in (("wifis", "list_wifis"), ("boost_charging", "get_boost_charging"),
+                               ("flex_tariff", "get_flex_tariff_mode")):
+                try:
+                    info[key] = await request(route)
+                except Exception:
+                    info[key] = None
+        self.solmate_info, self.solmate_info_at = info, now
+        return info
+
     async def _charge_tick(self, live: LiveValues) -> None:
         """Günstig-Laden: im günstigen Tarif-Zeitfenster ohne Sonne rechtzeitig auf das Ziel laden."""
         c = self.cfg.charging
@@ -261,11 +321,12 @@ class Controller:
                     return
                 self.charge_sent_until = now + timedelta(seconds=p.seconds)
             if not self.charge_active:
+                self._charge_was_dry = c.dry_run
                 self.event("info", f"{probe}Günstig-Laden: {p.watts:.0f} W aus dem Netz, Akku {live.soc_percent:.0f} % → "
                                    f"{c.target_percent:.0f} % bis {p.window_end:%H:%M} (≈{p.needed_wh:.0f} Wh)")
             self.charge_active = True
         elif self.charge_active:
-            if not c.dry_run:
+            if not self._charge_was_dry:
                 await self.backend.set_boost_charging(0, 0)
             self.charge_sent_until = None
             self.charge_active = False
@@ -425,12 +486,19 @@ class Controller:
             "decision": self.last_decision.__dict__ if self.last_decision else None,
             "error": self.last_error,
             "legal_limit_w": self.cfg.legal_limit_w,
+            "max_min_injection_w": MAX_MIN_INJECTION_W,
+            "wifi_report": (lambda e: {"ts": e["ts"], "level": e["level"], "message": e["message"]} if e else None)(
+                self.storage.last_event("WLAN-Check")),
             "boost": boost,
             "boost_preset": {"watts": self.cfg.boost_watts, "minutes": self.cfg.boost_minutes},
             "stream": stream,
             "charging": {
                 "enabled": self.cfg.charging.enabled,
                 "dry_run": self.cfg.charging.dry_run,
+                "target_percent": self.cfg.charging.target_percent,
+                "capacity_wh": self.cfg.charging.capacity_wh,
+                "max_charge_w": self.cfg.charging.max_charge_w,
+                "time_of_use": self.cfg.home.tariff.time_of_use,
                 "active": self.charge_active,
                 "plan": self.charge_plan.to_dict() if self.charge_plan else None,
             },

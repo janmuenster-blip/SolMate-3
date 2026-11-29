@@ -45,7 +45,8 @@
                       background: var(--warn); border-color: var(--warn); }
   header .nav.boost.on { background: linear-gradient(135deg, var(--warn), #e5532d); }
   header a.nav, header .nav { color: var(--accent); text-decoration: none; font-weight: 600; font-size: 14px;
-                 padding: 8px 12px; border-radius: 10px; background: var(--card); border: 1px solid var(--line); }
+                 padding: 0 12px; min-height: 44px; display: inline-flex; align-items: center;
+                 border-radius: 10px; background: var(--card); border: 1px solid var(--line); }
 
   .banner { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-radius: 14px; margin-bottom: 12px;
             background: var(--warn); color: #fff; font-weight: 650; font-size: 17px; }
@@ -246,6 +247,7 @@
     <div class="weather" id="weather" hidden><span class="ico" id="wico"></span><div><b id="wtemp">–</b><div class="muted" id="wtext"></div></div></div>
     <div style="margin-left:auto;text-align:right"><div class="clock" id="clock">--:--</div><div class="foot" id="foot"></div></div>
     <a class="nav" href="/">SolMate ›</a>
+    <a class="nav" href="/ecoflow">EcoFlow ›</a>
   </header>
 
   <div class="banner" id="banner" hidden><span class="ico">🗑️</span><span id="bannertext"></span></div>

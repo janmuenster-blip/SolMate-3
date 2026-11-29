@@ -302,6 +302,22 @@ class HomeService:
         self.ctl.event(level, msg)
         return {**stats, "signal": signal, "message": msg}
 
+    def _ecoflow_devices(self, energy: dict[str, Any]) -> list[dict[str, Any]]:
+        """Stream-Einheiten und PowerStream mit allen gelesenen Werten (für die EcoFlow-Seite)."""
+        out = []
+        for dev in self.devices:
+            if self._is_plug(dev):
+                continue
+            st = self.device_state.get(dev.sn, {})
+            e = energy["today"]["devices"].get(dev.sn, {})
+            out.append({
+                "name": dev.name or dev.sn, "sn": dev.sn, "kind": st.get("kind", dev.kind),
+                "online": dev.sn not in self.device_error and bool(st), "error": self.device_error.get(dev.sn),
+                **{k: st.get(k) for k in ("soc_percent", "pv_w", "pv1_w", "pv2_w", "out_w", "battery_w")},
+                "today_pv_kwh": round(e.get("pv_wh", 0) / 1000, 2), "today_out_kwh": round(e.get("out_wh", 0) / 1000, 2),
+            })
+        return out
+
     def _boost_status(self) -> dict[str, Any] | None:
         if self.ctl is None:
             return None
@@ -602,6 +618,7 @@ class HomeService:
             "wifi_report": self.last_report(),
             "boost": self._boost_status(),
             "ecoflow_today": self.eco_today,
+            "ecoflow_devices": self._ecoflow_devices(energy),
             "consumers": self._consumers(energy),
         }
 
@@ -617,7 +634,7 @@ class HomeService:
             st = self.shelly_state.get(d.name, {})
             out.append({
                 "name": d.name, "power_w": st.get("power_w"), "online": st.get("online", False),
-                "switchable": d.switchable, "switch_on": st.get("switch_on"),
+                "switchable": d.switchable, "switch_on": st.get("switch_on"), "source": "shelly",
                 "error": st.get("error"),
                 "today_kwh": round(energy["today"]["loads"].get(d.name, {}).get("wh", 0.0) / 1000, 2),
                 "today_eur": round(energy["today"]["loads"].get(d.name, {}).get("ct", 0.0) / 100, 2),
@@ -629,7 +646,7 @@ class HomeService:
             st = self.device_state.get(dev.sn, {})
             out.append({
                 "name": name, "power_w": st.get("power_w"), "online": dev.sn not in self.device_error and bool(st),
-                "switchable": dev.switchable, "switch_on": st.get("switch_on"),
+                "switchable": dev.switchable, "switch_on": st.get("switch_on"), "source": "ecoflow",
                 "error": self.device_error.get(dev.sn),
                 "today_kwh": round(energy["today"]["loads"].get(name, {}).get("wh", 0.0) / 1000, 2),
                 "today_eur": round(energy["today"]["loads"].get(name, {}).get("ct", 0.0) / 100, 2),

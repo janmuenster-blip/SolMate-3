@@ -114,6 +114,11 @@ iPad Pro 9,7" mit iPadOS 16, quer passt alles ohne Scrollen auf einen Bildschirm
    Ersparnis werden dann mit dem Preis der jeweiligen Uhrzeit gerechnet, die Hausansicht zeigt den aktuellen Preis,
    wann er wechselt, und was jede Shelly-Steckdose heute gekostet hat. `billing = "monthly"` für Monatsabrechnung.
 
+**Seiten:** `/haus` (HOME, Übersicht) · `/` (**SolMate**: SolMate 3, Günstig-Laden mit Schaltern, Details wie
+Firmware/WLAN-Signal, Steuerung, Verlauf, Shelly-Steckdosen) · `/ecoflow` (**EcoFlow**: Stream, PowerStream mit
+Prognose, EcoFlow-Tageswerte, Smart Plugs). Einstellungen des Günstig-Ladens aus der App werden dauerhaft gespeichert
+und gelten vor der `config.toml`.
+
 **Bedienen:** Ein Tipp auf eine Steckdosen-Kachel schaltet sie ein oder aus (nur mit `switchable = true` in der
 Konfiguration – Kühlschränke bewusst nicht freigeben). Ein Tipp auf die Kachel **SolMate 3** startet bzw. beendet den
 Boost (`[boost]`, z. B. 800 W für 10 min); während des Boosts leuchtet sie orange mit Countdown.

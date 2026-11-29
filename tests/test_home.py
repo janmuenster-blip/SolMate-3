@@ -140,7 +140,11 @@ async def test_home_api_simulator(tmp_path):
         r = await client.post("/api/home/meter", json={"day": date.today().isoformat(), "delete": True})
         assert (await r.json())["tariff"]["readings"] == []
         page = await (await client.get("/haus")).text()
-        assert "Müllabfuhr" in page
+        assert "Müllabfuhr" in page and "EcoFlow ›" in page
+        eco = await (await client.get("/ecoflow")).text()
+        assert "Smart Plugs" in eco and "PowerStream" in eco
+        devs = {d["name"]: d for d in body["ecoflow_devices"]}
+        assert devs["PowerStream"]["kind"] == "powerstream" and devs["Stream AC Pro"]["soc_percent"] is not None
 
 
 STUTTGART_ICS = """BEGIN:VCALENDAR
@@ -269,7 +273,8 @@ async def test_home_ecoflow_plugs_are_consumers(tmp_path):
     assert s["batteries"][0]["soc_percent"] == 53.0
     assert s["solar"]["powerstreams"][0]["pv_w"] == 144.0 and s["solar"]["powerstreams"][0]["out_w"] == 144.0
     assert s["consumers"] == [{"name": "Kühlschrank", "power_w": 27.0, "online": True, "switchable": False,
-                               "switch_on": True, "error": None, "today_kwh": 0.0, "today_eur": 0.0}]
+                               "switch_on": True, "source": "ecoflow", "error": None, "today_kwh": 0.0,
+                               "today_eur": 0.0}]
 
 
 def test_sum_series_combines_devices():

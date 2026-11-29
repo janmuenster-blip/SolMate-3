@@ -30,6 +30,9 @@ CREATE TABLE IF NOT EXISTS shelly_samples (
     ts TEXT NOT NULL, name TEXT NOT NULL, power_w REAL
 );
 CREATE INDEX IF NOT EXISTS shelly_samples_ts ON shelly_samples(name, ts);
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY, value TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS meter_readings (
     day TEXT PRIMARY KEY, kwh REAL NOT NULL
 );
@@ -175,6 +178,16 @@ class Storage:
             sql += " AND " + ("sn" if table == "home_samples" else "name") + " = ?"
             params.append(key)
         return [(r[0], r[1]) for r in self.db.execute(sql + " ORDER BY ts", params)]
+
+    def get_setting(self, key: str) -> Any:
+        import json
+        row = self.db.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+        return json.loads(row[0]) if row else None
+
+    def set_setting(self, key: str, value: Any) -> None:
+        import json
+        self.db.execute("INSERT OR REPLACE INTO settings VALUES (?, ?)", (key, json.dumps(value)))
+        self.db.commit()
 
     def set_meter_reading(self, day: str, kwh: float) -> None:
         self.db.execute("INSERT OR REPLACE INTO meter_readings VALUES (?, ?)", (day, kwh))

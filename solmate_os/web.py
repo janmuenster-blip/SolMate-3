@@ -100,6 +100,10 @@ def create_app(ctl: Controller, home=None) -> web.Application:
     async def haus(_: web.Request) -> web.FileResponse:
         return web.FileResponse(STATIC / "haus.html", headers={"Cache-Control": "no-cache"})
 
+    @routes.get("/ecoflow")
+    async def ecoflow_page(_: web.Request) -> web.FileResponse:
+        return web.FileResponse(STATIC / "ecoflow.html", headers={"Cache-Control": "no-cache"})
+
     @routes.get("/haus.webmanifest")
     async def haus_manifest(_: web.Request) -> web.FileResponse:
         return web.FileResponse(STATIC / "haus.webmanifest", headers={"Content-Type": "application/manifest+json"})
@@ -200,6 +204,24 @@ def create_app(ctl: Controller, home=None) -> web.Application:
             int(_number(body, "minutes", 60)),
         )
         return web.json_response(ctl.status())
+
+    @routes.post("/api/charging")
+    async def charging(req: web.Request) -> web.Response:
+        body = await req.json()
+        if not isinstance(body, dict):
+            raise web.HTTPBadRequest(text="JSON-Objekt erwartet")
+        for key in ("enabled", "dry_run"):
+            if key in body and not isinstance(body[key], bool):
+                raise web.HTTPBadRequest(text=f"'{key}' muss true/false sein")
+        if "target_percent" in body:
+            _number(body, "target_percent")
+        await ctl.update_charging(body)
+        return web.json_response(ctl.status())
+
+    @routes.get("/api/solmate")
+    async def solmate(req: web.Request) -> web.Response:
+        fresh = req.query.get("fresh") == "1"
+        return web.json_response(await ctl.solmate_details(0 if fresh else 600))
 
     @routes.post("/api/boost")
     async def boost(req: web.Request) -> web.Response:

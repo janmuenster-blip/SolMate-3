@@ -59,3 +59,15 @@ async def test_charging_until_full_then_stop(tmp_path):
     assert sim.charge_calls[-1] == (0, 0.0)                                        # sauber beendet
     msgs = [e["message"] for e in ctl.storage.events()]
     assert any("Günstig-Laden beendet: Akku voll" in m for m in msgs)
+
+
+def test_request_more_than_planned():
+    """Echter SolMate: 2500 W angefordert, ~1160 W erreicht → mit 1150 W planen, 2500 W anfordern."""
+    c = ChargeConfig.from_dict({"enabled": True, "capacity_wh": 2500, "max_charge_w": 1150, "request_w": 2500,
+                                "margin_min": 30, "efficiency": 0.9})
+    t = tariff()
+    # 60 % fehlen → 1667 Wh → 87 min bei 1150 W + 30 min Puffer → Start 04:03 für Ende 06:00
+    p = plan(c, t, datetime(2026, 11, 30, 3, 0), 40, 0)
+    assert p.start_at.strftime("%H:%M") == "04:03"
+    p = plan(c, t, datetime(2026, 11, 30, 4, 10), 40, 0)
+    assert p.active and p.watts == 2500

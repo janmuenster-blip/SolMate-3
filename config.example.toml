@@ -86,7 +86,8 @@ enabled = false
 dry_run = true               # true = nur ins Protokoll schreiben, was passieren würde (zum Ausprobieren)
 target_percent = 100
 capacity_wh = 1600           # nutzbare Akkukapazität des SolMate
-max_charge_w = 1150          # Ladeleistung aus dem Netz
+max_charge_w = 1150          # tatsächlich erreichte Ladeleistung (für die Planung)
+# request_w = 2500           # angeforderte Leistung, falls der SolMate mehr kann als eingeplant
 pv_threshold_w = 50          # ab dieser Solarleistung nicht aus dem Netz laden
 margin_min = 30              # Puffer vor dem Preiswechsel
 

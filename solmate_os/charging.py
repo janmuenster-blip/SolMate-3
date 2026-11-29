@@ -22,7 +22,8 @@ class ChargeConfig:
     dry_run: bool = True  # nur protokollieren, nichts an den SolMate senden
     target_percent: float = 100.0
     capacity_wh: float = 1600.0  # nutzbare Akkukapazität des SolMate (bitte prüfen)
-    max_charge_w: float = 1150.0  # Ladeleistung aus dem Netz (echter SolMate 3: ~1160 W tatsächlich)
+    max_charge_w: float = 1150.0  # tatsächlich erreichte Ladeleistung → für die Planung (echter SolMate 3: ~1160 W)
+    request_w: float | None = None  # angeforderte Leistung (z. B. 2500 W); Standard = max_charge_w
     pv_threshold_w: float = 50.0  # darüber gilt: es kommt Solarstrom → nicht aus dem Netz laden
     margin_min: float = 30.0  # Puffer vor dem Preiswechsel
     efficiency: float = 0.9  # Ladeverluste
@@ -30,7 +31,8 @@ class ChargeConfig:
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> "ChargeConfig":
         c = cls()
-        for key in ("target_percent", "capacity_wh", "max_charge_w", "pv_threshold_w", "margin_min", "efficiency"):
+        for key in ("target_percent", "capacity_wh", "max_charge_w", "pv_threshold_w", "margin_min", "efficiency",
+                    "request_w"):
             if key in d:
                 setattr(c, key, float(d[key]))
         c.enabled = bool(d.get("enabled", c.enabled))
@@ -87,4 +89,4 @@ def plan(cfg: ChargeConfig, tariff: Tariff, now: datetime, soc_percent: float, p
         return ChargePlan(False, f"Start um {start_at:%H:%M}", end, start_at, needed_wh)
     seconds = int((end - now).total_seconds())
     return ChargePlan(True, f"lädt auf {cfg.target_percent:.0f} % bis {end:%H:%M}", end, start_at, needed_wh,
-                      cfg.max_charge_w, seconds)
+                      cfg.request_w or cfg.max_charge_w, seconds)

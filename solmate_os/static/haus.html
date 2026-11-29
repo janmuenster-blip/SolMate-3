@@ -177,6 +177,50 @@
     .flow { margin-top: 8px; padding-top: 8px; }
     .loads { margin-top: 6px; }
   }
+  /* iPhone (Hochformat, ~390–440 pt breit): eine Spalte, Daumen-freundlich */
+  @media (max-width: 600px) {
+    body { font-size: 14.5px; }
+    .wrap { padding: 8px 12px calc(16px + env(safe-area-inset-bottom)); }
+    header { flex-wrap: wrap; gap: 6px 12px; margin-bottom: 10px; }
+    header h1 { font-size: 22px; }
+    header .date { font-size: 13px; }
+    header .weather { order: 3; }
+    header .weather .ico { font-size: 24px; }
+    header .weather b { font-size: 17px; }
+    header .clock { font-size: 26px; }
+    header > div:nth-child(3) { margin-left: auto; }
+    header .nav { order: 4; flex: 1 1 40%; text-align: center; padding: 10px 12px; }
+    .grid { gap: 10px; }
+    .card { padding: 12px; border-radius: 16px; }
+    .banner { font-size: 15px; padding: 10px 12px; }
+    .c-waste .bins { grid-template-columns: 1fr; }
+    .c-waste .bin { flex-direction: row; align-items: center; padding: 8px 10px; }
+    .bin .when { font-size: 18px; }
+    .bin .more { display: none; }
+    .bats { grid-template-columns: repeat(auto-fit, minmax(100px, 1fr)); gap: 8px; }
+    .ring { width: 64px; height: 64px; }
+    .ring .pct { font-size: 18px; }
+    .bat { padding: 8px 4px; }
+    .bat .name { font-size: 13.5px; }
+    .bat .state { font-size: 11.5px; }
+    .flow { gap: 6px; }
+    .flow .v { font-size: 18px; }
+    .flow .l { font-size: 11.5px; }
+    .loads { grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); }
+    .load b { font-size: 15px; }
+    .solar-top { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; }
+    .kpi.big .v { font-size: 28px; }
+    .kpi .v { font-size: 21px; }
+    .kpi .s { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    canvas { height: 150px; }
+    .days { grid-template-columns: 1fr; gap: 6px; }
+    .tariff { flex-wrap: wrap; }
+    .tariff > div { flex: 1 1 100%; }
+    .tariff .btn { flex: 1 1 100%; text-align: center; }
+    .card h2 { flex-wrap: wrap; }
+    .card h2 small { white-space: normal; }
+    form.meter input { font-size: 16px; } /* verhindert Zoom beim Antippen */
+  }
   [hidden] { display: none !important; }
 </style>
 </head>

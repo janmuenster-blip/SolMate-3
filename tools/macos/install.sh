@@ -67,6 +67,12 @@ if [ ! -f config.toml ]; then
 fi
 
 # --- 2. Geheimnisse -------------------------------------------------------------------------------
+if [ -d "$HOME/.config" ] && [ ! -w "$HOME/.config" ]; then
+  echo "Der Ordner ~/.config gehört nicht Ihrem Benutzer (oft nach einer Installation mit sudo)."
+  echo "Bitte einmal ausführen und danach dieses Skript erneut starten:"
+  echo "   sudo chown \"\$(whoami)\" ~/.config"
+  exit 1
+fi
 mkdir -p "$CONF_DIR"
 if [ ! -f "$ENV_FILE" ]; then
   cat > "$ENV_FILE" <<'ENV'

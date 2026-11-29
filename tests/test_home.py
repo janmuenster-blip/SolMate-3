@@ -238,3 +238,35 @@ async def test_home_shelly_load_costs(tmp_path):
         storage.add_shelly_sample(start + timedelta(minutes=m), "Kühlschrank", 2000.0)
     cons = {c["name"]: c for c in home.summary()["consumers"]}
     assert cons["Kühlschrank"]["today_kwh"] == 2.0 and cons["Kühlschrank"]["today_eur"] == 0.6
+
+
+def test_parse_ecoflow_smart_plug():
+    # Echter EcoFlow Smart Plug (Nov. 2026): 2_1.watts = 120, App zeigt 12 W → Einheit 0,1 W
+    raw = {"2_1.watts": 120, "2_1.current": 355, "2_1.volt": 232, "2_1.switchSta": True, "2_1.consWatt": -170}
+    st = parse_device(HomeDevice("HW52", "Büro Jan"), raw)
+    assert st == {"kind": "smartplug", "power_w": 12.0, "switch_on": True}
+    assert parse_device(HomeDevice("HW52", kind="smartplug", watts_scale=1.0), raw)["power_w"] == 120.0
+
+
+async def test_home_ecoflow_plugs_are_consumers(tmp_path):
+    class FakeEcoFlow:
+        async def quota_all(self, sn):
+            return {"HW52A": {"2_1.watts": 270, "2_1.switchSta": True},
+                    "BK51": {"cmsBattSoc": 53.0, "gridConnectionPower": 28.9, "powGetPvSum": 0.0},
+                    "HW51": {"20_1.pv1InputWatts": 720, "20_1.pv2InputWatts": 720, "20_1.invOutputWatts": 1440,
+                             "20_1.batSoc": 0}}[sn]
+
+    cfg = Config()
+    cfg.mode = "cloud"
+    cfg.home = HomeConfig.from_dict({"devices": [
+        {"name": "STREAM AC", "sn": "BK51"}, {"name": "PowerStream", "sn": "HW51"}, {"name": "Kühlschrank", "sn": "HW52A"},
+    ]})
+    storage = Storage(tmp_path / "db")
+    home = HomeService(cfg, storage, None, ecoflow=FakeEcoFlow(), clock=lambda: datetime.now().astimezone())
+    await home.poll_devices()
+    s = home.summary()
+    assert [b["name"] for b in s["batteries"]] == ["STREAM AC"]  # PowerStream ohne Akku, Plug kein Akku
+    assert s["batteries"][0]["soc_percent"] == 53.0
+    assert s["solar"]["powerstreams"][0]["pv_w"] == 144.0 and s["solar"]["powerstreams"][0]["out_w"] == 144.0
+    assert s["consumers"] == [{"name": "Kühlschrank", "power_w": 27.0, "online": True, "error": None,
+                               "today_kwh": 0.0, "today_eur": 0.0}]

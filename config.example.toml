@@ -102,12 +102,17 @@ interval_s = 60              # wie oft die EcoFlow-Geräte abgefragt werden
 # [[home.devices]]
 # name = "Stream AC Pro"
 # sn = "BK31..."
-# kind = "stream"            # stream | powerstream | auto
+# kind = "stream"            # stream | powerstream | smartplug | auto
 #
 # [[home.devices]]
 # name = "PowerStream"
 # sn = "HW51..."
 # kind = "powerstream"
+#
+# [[home.devices]]            # EcoFlow Smart Plug → erscheint bei den Verbrauchern (Leistung, Kosten)
+# name = "Kaffeemaschine"
+# sn = "HW52..."
+# kind = "smartplug"
 
 # --- Shelly: aktueller Stromverbrauch (lokal im Heimnetz, ohne Cloud) ---------------------------
 # role = "grid": Zähler am Zählerkasten (Shelly Pro 3EM, 3EM, EM …) → Netzbezug/Einspeisung,

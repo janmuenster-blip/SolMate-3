@@ -151,7 +151,12 @@
   /* iPad quer (1024×768): alles ohne Scrollen auf einen Bildschirm */
   @media (orientation: landscape) and (max-height: 820px) {
     .bin .more { display: none; }
-    .ring { width: 60px; height: 60px; }
+    .ring { width: 54px; height: 54px; }
+    canvas { height: 104px; }
+    .c-cost .btn { padding: 6px 10px; }
+    .tou { margin: 0 0 4px; }
+    .legend { margin-top: 2px; }
+    .kpi .s { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .ring .pct { font-size: 17px; }
     .bat { padding: 4px; }
     .loads { grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); }
@@ -429,7 +434,7 @@ function renderCosts(t, hasMeter) {
   $("costs").innerHTML = rows.map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td></tr>`).join("");
   const hints = [];
   if (!t.configured) hints.push("Arbeitspreis, Grundpreis und Abschlag aus der EnBW-App unter [home.tariff] eintragen.");
-  if (!hasMeter) hints.push("Netzbezug: EcoFlow Smart Meter oder Shelly am Zählerkasten nötig – bis dahin nur Ersparnis.");
+  if (!hasMeter) hints.push("Netzbezug braucht einen Netzzähler.");
   const p = t.projection, box = $("proj");
   box.hidden = !p;
   if (p) {
@@ -447,7 +452,7 @@ function renderCosts(t, hasMeter) {
       $("projs").textContent = `Hochrechnung · ${fmt(p.per_day_kwh, 1)} kWh pro Tag`;
     }
   } else if (t.configured) hints.push(t.billing === "monthly"
-      ? "Für die Monatshochrechnung zwei Zählerstände eintragen (z. B. Monatsanfang und heute)."
+      ? "Für die Monatshochrechnung zwei Zählerstände eintragen."
       : "Für die Jahreshochrechnung Zählerstände eintragen (wie in der EnBW-App).");
   $("costhint").hidden = !hints.length; $("costhint").textContent = hints.join(" ");
   const last = t.readings.length ? t.readings[t.readings.length - 1] : null;

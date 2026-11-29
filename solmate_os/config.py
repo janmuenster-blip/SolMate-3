@@ -48,7 +48,7 @@ class HomeDevice:
 
     sn: str
     name: str = ""
-    kind: str = "auto"  # auto | stream | powerstream
+    kind: str = "auto"  # auto | stream | powerstream | smartplug
     watts_scale: float | None = None  # PowerStream liefert 0,1 W → 0.1 (automatisch)
 
 
@@ -73,7 +73,7 @@ class HomeConfig:
         h.interval_s = max(30.0, float(data.get("interval_s", h.interval_s)))
         for d in data.get("devices", []):
             kind = d.get("kind", "auto")
-            if kind not in ("auto", "stream", "powerstream"):
+            if kind not in ("auto", "stream", "powerstream", "smartplug"):
                 raise ValueError(f"Unbekannter Gerätetyp: {kind!r}")
             h.devices.append(
                 HomeDevice(str(d["sn"]), d.get("name", ""), kind,

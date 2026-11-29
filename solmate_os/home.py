@@ -27,11 +27,14 @@ from .waste import WasteCalendar
 log = logging.getLogger(__name__)
 
 POWERSTREAM_KEYS = ("pv1InputWatts", "pv2InputWatts", "invOutputWatts")
+SMARTPLUG_WATTS_SCALE = 0.1  # 2_1.watts in 0,1 W (echtes Gerät: 120 ↔ App 12 W)
 
 
 def detect_kind(raw: dict[str, Any]) -> str:
     if any(_find(raw, k) is not None for k in POWERSTREAM_KEYS):
         return "powerstream"
+    if any(k.endswith(".watts") or k == "watts" for k in raw) and _find(raw, "cmsBattSoc") is None:
+        return "smartplug"
     return "stream"
 
 
@@ -42,6 +45,16 @@ def parse_device(dev: HomeDevice, raw: dict[str, Any]) -> dict[str, Any]:
     ``20_1.pv1InputWatts``, ``20_1.pv2InputWatts``, ``20_1.invOutputWatts``, ``20_1.batSoc``, ``20_1.batInputWatts``.
     """
     kind = dev.kind if dev.kind != "auto" else detect_kind(raw)
+    if kind == "smartplug":
+        # EcoFlow Smart Plug: 2_1.watts (Leistung), 2_1.switchSta (ein/aus)
+        scale = dev.watts_scale if dev.watts_scale is not None else SMARTPLUG_WATTS_SCALE
+        watts = _find(raw, "watts")
+        switch = next((v for k, v in raw.items() if k.endswith("switchSta")), None)
+        return {
+            "kind": "smartplug",
+            "power_w": round(max(0.0, watts * scale), 1) if watts is not None else None,
+            "switch_on": bool(switch) if switch is not None else None,
+        }
     if kind == "powerstream":
         scale = dev.watts_scale if dev.watts_scale is not None else 0.1
         pv1, pv2 = _find(raw, "pv1InputWatts"), _find(raw, "pv2InputWatts")
@@ -222,6 +235,18 @@ class HomeService:
                 old = self.shelly_state.get(dev.name, {})
                 self.shelly_state[dev.name] = {**old, "online": False, "error": f"{dev.name}: {exc or type(exc).__name__}"}
 
+    @staticmethod
+    def _plug_name(dev: HomeDevice) -> str:
+        return dev.name or dev.sn
+
+    def _is_plug(self, dev: HomeDevice) -> bool:
+        return (self.device_state.get(dev.sn, {}).get("kind") or dev.kind) == "smartplug"
+
+    def _load_names(self) -> list[str]:
+        """Alle Verbraucher-Steckdosen: Shelly (role = load) und EcoFlow Smart Plugs."""
+        names = [d.name for d in self.shelly_devices if d.role == "load"]
+        return names + [self._plug_name(d) for d in self.devices if self._is_plug(d)]
+
     def _grid_shellies(self) -> list[ShellyDevice]:
         return [d for d in self.shelly_devices if d.role == "grid"]
 
@@ -239,6 +264,10 @@ class HomeService:
                 state["updated"] = now.isoformat()
                 self.device_state[dev.sn] = state
                 self.device_error.pop(dev.sn, None)
+                if state["kind"] == "smartplug":  # Verbraucher: wie Shelly-Steckdosen speichern
+                    if state.get("power_w") is not None:
+                        self.storage.add_shelly_sample(now, self._plug_name(dev), state["power_w"])
+                    continue
                 self.storage.add_home_sample(
                     now, dev.sn, state.get("soc_percent"), state.get("pv_w"), state.get("out_w"), state.get("battery_w")
                 )
@@ -269,6 +298,8 @@ class HomeService:
             sources = [st.power_series("samples", "inject_w", since),
                        st.power_series("stream_samples", "feed_in_w", since)]
             for dev in self.devices:
+                if self._is_plug(dev):
+                    continue
                 series = st.power_series("home_samples", "out_w", since, dev.sn)
                 sources.append(series)
                 per_device[dev.sn] = {
@@ -290,10 +321,9 @@ class HomeService:
                 grid = integrate(st.power_series("stream_samples", "grid_w", since), price)
             loads = {}
             if key == "today":  # Verbraucher nur für heute (Shelly misst alle 10 s → viele Werte)
-                for d in self.shelly_devices:
-                    if d.role == "load":
-                        e = integrate(st.power_series("shelly_samples", "power_w", since, d.name), price)
-                        loads[d.name] = {"wh": e["pos_wh"], "ct": e["pos_ct"]}
+                for name in self._load_names():
+                    e = integrate(st.power_series("shelly_samples", "power_w", since, name), price)
+                    loads[name] = {"wh": e["pos_wh"], "ct": e["pos_ct"]}
             out[key] = {
                 "own_wh": own_wh, "own_ct": own_ct,
                 "import_wh": grid["pos_wh"] if grid else None, "import_ct": grid["pos_ct"] if grid else None,
@@ -325,6 +355,8 @@ class HomeService:
             st = self.device_state.get(dev.sn, {})
             if st.get("kind", dev.kind) == "powerstream" and st.get("soc_percent") is None:
                 continue  # PowerStream ohne Akku → nur in der Solar-Kachel
+            if self._is_plug(dev):
+                continue  # Steckdosen stehen bei den Verbrauchern
             out.append({
                 "name": dev.name or dev.sn, "kind": st.get("kind", dev.kind), "online": dev.sn not in self.device_error,
                 "soc_percent": st.get("soc_percent"), "pv_w": st.get("pv_w"), "out_w": st.get("out_w"),
@@ -412,6 +444,17 @@ class HomeService:
                 "error": st.get("error"),
                 "today_kwh": round(energy["today"]["loads"].get(d.name, {}).get("wh", 0.0) / 1000, 2),
                 "today_eur": round(energy["today"]["loads"].get(d.name, {}).get("ct", 0.0) / 100, 2),
+            })
+        for dev in self.devices:
+            if not self._is_plug(dev):
+                continue
+            name = self._plug_name(dev)
+            st = self.device_state.get(dev.sn, {})
+            out.append({
+                "name": name, "power_w": st.get("power_w"), "online": dev.sn not in self.device_error and bool(st),
+                "error": self.device_error.get(dev.sn),
+                "today_kwh": round(energy["today"]["loads"].get(name, {}).get("wh", 0.0) / 1000, 2),
+                "today_eur": round(energy["today"]["loads"].get(name, {}).get("ct", 0.0) / 100, 2),
             })
         return out
 

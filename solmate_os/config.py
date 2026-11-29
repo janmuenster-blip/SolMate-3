@@ -59,6 +59,7 @@ class HomeConfig:
     # Welches Gerät die Solarerzeugung misst: auto (PowerStream, sonst SolMate) | powerstream | solmate |
     # sum (nur wenn PowerStream und SolMate *getrennte* Module haben – sonst doppelt gezählt)
     solar_source: str = "auto"
+    report_hour: int = 20  # täglicher WLAN-Bericht zum SolMate ab dieser Stunde
     devices: list[HomeDevice] = field(default_factory=list)
     shelly: list[ShellyDevice] = field(default_factory=list)
     shelly_interval_s: float = 10.0
@@ -75,6 +76,7 @@ class HomeConfig:
         h.title = data.get("title", h.title)
         h.interval_s = max(30.0, float(data.get("interval_s", h.interval_s)))
         h.solar_source = data.get("solar_source", h.solar_source)
+        h.report_hour = int(data.get("report_hour", h.report_hour))
         if h.solar_source not in ("auto", "powerstream", "solmate", "sum"):
             raise ValueError("solar_source muss auto, powerstream, solmate oder sum sein")
         for d in data.get("devices", []):

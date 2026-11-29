@@ -61,7 +61,7 @@
   .card { background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 12px 14px; }
   .card h2 { font-size: 12.5px; margin: 0 0 8px; color: var(--muted); font-weight: 650; text-transform: uppercase;
              letter-spacing: .05em; display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
-  .card h2 small { text-transform: none; letter-spacing: 0; font-weight: 500; font-size: 12.5px; }
+  .card h2 small { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-transform: none; letter-spacing: 0; font-weight: 500; font-size: 12.5px; }
   .muted { color: var(--muted); font-size: 13px; }
   .err { color: var(--bad); font-size: 12.5px; margin-top: 8px; }
   .num { font-variant-numeric: tabular-nums; }
@@ -126,6 +126,7 @@
   td:first-child, th:first-child { text-align: left; }
   th { color: var(--muted); font-weight: 600; font-size: 12.5px; }
   .saved { color: var(--good); font-weight: 650; }
+  .warnc { color: var(--warn); font-weight: 600; }
   .tou { margin: 2px 0 6px; }
   .tou-now { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   .chip { border-radius: 99px; padding: 2px 10px; font-weight: 700; font-size: 13.5px; font-variant-numeric: tabular-nums; }
@@ -306,7 +307,14 @@ function ring(p, color) {
 function renderBatteries(list) {
   if (!list.length) { $("bats").innerHTML = `<div class="muted">Keine Akkus eingerichtet.</div>`; return; }
   const socs = list.filter(b => b.soc_percent != null);
-  $("batsum").textContent = socs.length > 1 ? `Ø ${fmt(socs.reduce((a, b) => a + b.soc_percent, 0) / socs.length)} %` : "";
+  const avg = socs.length > 1 ? `Ø ${fmt(socs.reduce((a, b) => a + b.soc_percent, 0) / socs.length)} %` : "";
+  const rep = data && data.wifi_report;
+  let wifi = "";
+  if (rep) {  // „WLAN-Check 20:00: SolMate 2 Abbrüche, …“ – nur den Teil nach „SolMate “ anzeigen
+    const day = new Date(rep.ts).toDateString() === new Date().toDateString() ? "" : " (gestern)";
+    wifi = `WLAN 20:00${day}: ` + rep.message.replace(/^.*?SolMate /, "");
+  }
+  $("batsum").innerHTML = [avg, wifi && `<span class="${rep.level === "warn" ? "warnc" : ""}">${esc(wifi)}</span>`].filter(Boolean).join(" · ");
   $("bats").innerHTML = list.map(b => {
     const p = b.soc_percent;
     const color = p == null ? "var(--muted)" : p < 20 ? "var(--bad)" : p < 40 ? "var(--warn)" : "var(--good)";

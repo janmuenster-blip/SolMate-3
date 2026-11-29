@@ -299,3 +299,43 @@ async def test_solar_source_avoids_double_counting(tmp_path):
         home.devices = cfg.home.devices
         await home.poll_devices()
         assert [p["name"] for p in home.summary()["solar"]["powerstreams"]] == expected, source
+
+
+def test_connection_stats():
+    from solmate_os.home import connection_stats
+    d = datetime(2026, 11, 30, tzinfo=timezone.utc)
+    ev = lambda h, m, msg: {"ts": (d + timedelta(hours=h, minutes=m)).isoformat(), "message": msg}
+    events = [
+        ev(0, 5, "SolMate ist online."),
+        ev(9, 0, "Fehler bei der Kommunikation: Connect call failed"),
+        ev(9, 12, "SolMate ist online."),
+        ev(14, 0, "Einstellungen gesetzt"),
+        ev(19, 50, "Fehler bei der Kommunikation: timeout"),
+    ]
+    s = connection_stats(events, d, d + timedelta(hours=20))
+    assert s == {"drops": 2, "offline_min": 12 + 10, "offline_now": True}
+
+
+async def test_daily_wifi_report(tmp_path):
+    class LocalSolMate(SimulatedSolMate):
+        local = True
+
+        async def request(self, route, data=None):
+            assert route == "list_wifis"
+            return {"wifis": [{"ssid": "Vodafone-5FDC", "quality": "36/70"}, {"ssid": "ORBI", "quality": "28/70"}]}
+
+    cfg = Config()
+    cfg.mode = "local"
+    storage = Storage(tmp_path / "db")
+    ctl = Controller(cfg, LocalSolMate(seed=1), storage)
+    await ctl.tick()
+    home = HomeService(cfg, storage, ctl)
+    now = datetime.now().astimezone().replace(hour=20, minute=0)
+    home.wall_clock = lambda: now
+    rep = await home.daily_report_if_due()
+    assert rep["drops"] == 0 and rep["signal"][1] == {"ssid": "ORBI", "quality": "28/70"}
+    assert rep["message"] == "WLAN-Check 20:00: SolMate 0 Abbrüche, 0 min offline, Signal Vodafone-5FDC 36/70, ORBI 28/70"
+    assert await home.daily_report_if_due() is None              # nur einmal pro Tag
+    assert home.summary()["wifi_report"]["message"] == rep["message"]
+    home.wall_clock = lambda: now.replace(hour=19)
+    assert await home.daily_report_if_due() is None              # vor 20 Uhr nichts

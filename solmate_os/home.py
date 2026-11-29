@@ -85,6 +85,34 @@ def parse_device(dev: HomeDevice, raw: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+REPORT_PREFIX = "WLAN-Check"
+DROP_PREFIX = "Fehler bei der Kommunikation"
+ONLINE_MSG = "SolMate ist online."
+
+
+def connection_stats(events: list[dict[str, Any]], since: datetime, now: datetime) -> dict[str, Any]:
+    """Verbindungsabbrüche zum SolMate seit ``since`` aus dem Ereignisprotokoll.
+
+    Abbruch = Ereignis „Fehler bei der Kommunikation …“, wieder da = „SolMate ist online.“
+    """
+    drops = 0
+    offline_s = 0.0
+    down_since: datetime | None = None
+    for e in events:
+        ts = datetime.fromisoformat(e["ts"])
+        if e["message"].startswith(DROP_PREFIX):
+            drops += 1
+            if down_since is None:
+                down_since = max(ts, since)
+        elif e["message"] == ONLINE_MSG and down_since is not None:
+            offline_s += (ts - down_since).total_seconds()
+            down_since = None
+    still_offline = down_since is not None
+    if still_offline:
+        offline_s += (now - down_since).total_seconds()
+    return {"drops": drops, "offline_min": round(offline_s / 60), "offline_now": still_offline}
+
+
 def sum_series(series: list[list[tuple[str, float | None]]], bucket_min: int = 5) -> list[dict[str, Any]]:
     """Mehrere Leistungs-Zeitreihen (unterschiedliche Abfrageintervalle) zu einer Summenkurve.
 
@@ -219,6 +247,7 @@ class HomeService:
         while True:
             now = datetime.now()
             try:
+                await self.daily_report_if_due()
                 if now - last_waste > timedelta(hours=6) or (self.waste.error and now - last_waste > timedelta(minutes=30)):
                     await self.waste.refresh(self._session, self.wall_clock().date())
                     last_waste = now
@@ -231,6 +260,47 @@ class HomeService:
             except Exception:  # nie die ganze Hausansicht anhalten
                 log.exception("Hausansicht: Fehler beim Aktualisieren")
             await asyncio.sleep(self.home.interval_s)
+
+    async def daily_report_if_due(self) -> dict[str, Any] | None:
+        """Einmal täglich ab ``report_hour`` (Standard 20 Uhr): WLAN-Bericht zum SolMate ins Protokoll."""
+        if self.ctl is None or self.cfg.mode == "simulator":
+            return None
+        now = self.wall_clock()
+        if now.hour < self.home.report_hour:
+            return None
+        last = self.storage.last_event(REPORT_PREFIX)
+        if last and datetime.fromisoformat(last["ts"]).astimezone().date() == now.date():
+            return None
+        return await self.daily_report(now)
+
+    async def daily_report(self, now: datetime) -> dict[str, Any]:
+        midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        stats = connection_stats(self.storage.events_since(midnight), midnight, now)
+        signal = None
+        request = getattr(self.ctl.backend, "request", None)
+        if request is not None and getattr(self.ctl.backend, "local", False) and self.ctl.online:
+            try:
+                wifis = (await request("list_wifis") or {}).get("wifis", [])
+                wifis = sorted(wifis, key=lambda w: -int(str(w.get("quality", "0/1")).split("/")[0]))
+                signal = [{"ssid": w.get("ssid") or "(verborgen)", "quality": w.get("quality")} for w in wifis[:3]]
+            except Exception as exc:  # Bericht trotzdem schreiben
+                log.info("WLAN-Signal nicht abfragbar: %s", exc)
+        parts = [f"{stats['drops']} Abbrüche" if stats["drops"] != 1 else "1 Abbruch",
+                 f"{stats['offline_min']} min offline"]
+        if stats["offline_now"]:
+            parts.append("gerade offline")
+        if signal:
+            parts.append("Signal " + ", ".join(f"{w['ssid']} {w['quality']}" for w in signal))
+        msg = f"{REPORT_PREFIX} {now:%H:%M}: SolMate " + ", ".join(parts)
+        level = "warn" if stats["drops"] >= 3 or stats["offline_now"] else "info"
+        self.ctl.event(level, msg)
+        return {**stats, "signal": signal, "message": msg}
+
+    def last_report(self) -> dict[str, Any] | None:
+        e = self.storage.last_event(REPORT_PREFIX)
+        if not e:
+            return None
+        return {"ts": e["ts"], "level": e["level"], "message": e["message"]}
 
     async def _shelly_run(self) -> None:
         while True:
@@ -467,6 +537,7 @@ class HomeService:
             ),
             "has_smart_meter": self.has_grid_meter,
             "house": self._house(),
+            "wifi_report": self.last_report(),
             "consumers": self._consumers(energy),
         }
 

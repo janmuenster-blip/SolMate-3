@@ -196,6 +196,18 @@ class Storage:
         rows = self.db.execute("SELECT * FROM events ORDER BY ts DESC LIMIT ?", (limit,))
         return [dict(r) for r in rows]
 
+    def events_since(self, since: datetime) -> list[dict[str, Any]]:
+        rows = self.db.execute(
+            "SELECT * FROM events WHERE ts >= ? ORDER BY ts", (since.astimezone(timezone.utc).isoformat(),)
+        )
+        return [dict(r) for r in rows]
+
+    def last_event(self, prefix: str) -> dict[str, Any] | None:
+        row = self.db.execute(
+            "SELECT * FROM events WHERE message LIKE ? ORDER BY ts DESC LIMIT 1", (prefix + "%",)
+        ).fetchone()
+        return dict(row) if row else None
+
     def history(self, since: datetime, max_points: int = 500) -> list[dict[str, Any]]:
         rows = self.db.execute(
             "SELECT * FROM samples WHERE ts >= ? ORDER BY ts",

@@ -221,6 +221,11 @@
     .card h2 small { white-space: normal; }
     form.meter input { font-size: 16px; } /* verhindert Zoom beim Antippen */
   }
+  /* iPhone hoch und quer: Apple-Richtlinien – Tippflächen ≥ 44 pt, Schrift ≥ 11 pt */
+  @media (max-width: 600px), (max-height: 500px) {
+    header .nav, .c-cost .btn, form.meter .btn { min-height: 44px; display: inline-flex; align-items: center; justify-content: center; }
+    .unit { font-size: max(11px, .55em); }
+  }
   [hidden] { display: none !important; }
 </style>
 </head>

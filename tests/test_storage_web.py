@@ -49,3 +49,17 @@ def test_live_values_firmware_1_2_local():
     assert (v.pv_w, v.inject_w, v.battery_w, v.soc_percent) == (88.0, 8.0, 80.0, 68.0)
     full = LiveValues.from_api({"pv_power": 300, "inject_power": 200, "battery_flow": -50, "battery_state": 0.5})
     assert (full.inject_w, full.battery_w) == (200, -50)  # Messwerte haben Vorrang
+
+
+def test_load_env_file(tmp_path, monkeypatch):
+    from solmate_os.cli import load_env_file
+    f = tmp_path / "env"
+    f.write_text("# Kommentar\nECOFLOW_ACCESS_KEY='alt'\nECOFLOW_ACCESS_KEY=''\nECOFLOW_ACCESS_KEY='abc'\nexport SHELLY_PASSWORD=\"x y\"\nSOLMATE_PASSWORD=vorher\n")
+    monkeypatch.delenv("ECOFLOW_ACCESS_KEY", raising=False)
+    monkeypatch.delenv("SHELLY_PASSWORD", raising=False)
+    monkeypatch.setenv("SOLMATE_PASSWORD", "gesetzt")
+    load_env_file(f)
+    import os
+    assert os.environ["ECOFLOW_ACCESS_KEY"] == "abc"         # letzte gültige Zeile gilt, leere übersprungen
+    assert os.environ["SHELLY_PASSWORD"] == "x y"
+    assert os.environ["SOLMATE_PASSWORD"] == "gesetzt"        # vorhandene Variable hat Vorrang

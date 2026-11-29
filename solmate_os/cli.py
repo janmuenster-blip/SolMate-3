@@ -7,6 +7,7 @@ import asyncio
 import getpass
 import json
 import logging
+import os
 import signal
 from pathlib import Path
 
@@ -176,6 +177,35 @@ def explain(exc: BaseException, cfg: Config) -> str:
     return f"{type(exc).__name__}: {text}"
 
 
+ENV_FILE = Path.home() / ".config" / "solmate-os" / "env"
+
+
+def load_env_file(path: Path = ENV_FILE) -> None:
+    """Liest Passwörter/Schlüssel aus ~/.config/solmate-os/env (KEY='wert'), falls nicht schon gesetzt.
+
+    So funktionieren auch einzelne Befehle (status, ecoflow-devices …) ohne vorheriges ``set -a; . env``.
+    Bereits gesetzte Umgebungsvariablen haben Vorrang.
+    """
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return
+    values: dict[str, str] = {}
+    for line in lines:  # wie in der Shell: spätere Zeilen überschreiben frühere
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key = key.strip().removeprefix("export ").strip()
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+            value = value[1:-1]
+        if key.isidentifier() and value:
+            values[key] = value
+    for key, value in values.items():
+        os.environ.setdefault(key, value)
+
+
 def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(prog="solmate-os", description="Steuerung für den EET SolMate 3")
     p.add_argument("-c", "--config", type=Path, help="Pfad zur config.toml")
@@ -199,6 +229,7 @@ def main(argv: list[str] | None = None) -> None:
         level=logging.DEBUG if args.verbose else logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
+    load_env_file()
     cfg = Config.load(args.config)
     if args.cmd.startswith("ecoflow-"):
         asyncio.run(ecoflow_tool(cfg, args.cmd, getattr(args, "sn", None)))

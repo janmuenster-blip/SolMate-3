@@ -38,3 +38,13 @@ async def test_api_roundtrip(tmp_path):
         assert (await client.get("/api/energy")).status == 200
         assert len(await (await client.get("/api/events")).json()) >= 1
         assert "SolMate OS" in await (await client.get("/")).text()
+
+
+def test_live_values_without_battery_flow():
+    """Lokale Schnittstelle eines echten SolMate 3 (Nov. 2026): kein inject_power/battery_flow."""
+    raw = {"pv_power": 101.0, "offgrid_power": 0, "battery_state": 0.68, "system_power": 101.0,
+           "solbrain_reliable": False, "grid_mode": "on_grid", "temperature": 22.1}
+    v = LiveValues.from_api(raw)
+    assert (v.pv_w, v.inject_w, v.battery_w, v.soc_percent, v.temperature_c) == (101.0, 0.0, 101.0, 68.0, 22.1)
+    full = LiveValues.from_api({"pv_power": 300, "inject_power": 200, "battery_flow": -50, "battery_state": 0.5})
+    assert full.battery_w == -50  # vorhandener Messwert hat Vorrang

@@ -14,6 +14,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 
 from .backend import SolMateBackend
+from .charging import ChargePlan, plan as charge_plan
 from .config import Config
 from .ecoflow import StreamState
 from .models import InjectionSettings, LiveValues
@@ -112,6 +113,9 @@ class Controller:
         self.boost_total_s = 0
         self.boost_sent_w = 0.0
         self.boost_note: str | None = None
+        self.charge_plan: ChargePlan | None = None
+        self.charge_active = False
+        self.charge_sent_until: datetime | None = None
         self._task: asyncio.Task | None = None
         self._wake = asyncio.Event()
         self._lock = asyncio.Lock()
@@ -200,6 +204,7 @@ class Controller:
 
             if self.applied is None:
                 self.applied = await self.backend.get_injection_settings()
+            await self._charge_tick(live)
 
             now = self.clock()
             if await self._boost_tick(now):
@@ -229,6 +234,31 @@ class Controller:
                         decision = Decision(min(decision.min_w, cap), cap, decision.reason + ", Haushaltsgrenze")
             self.last_decision = decision
             await self._apply(decision.min_w, decision.max_w, self.cfg.reserve_percent, decision.reason)
+
+    async def _charge_tick(self, live: LiveValues) -> None:
+        """Günstig-Laden: im günstigen Tarif-Zeitfenster ohne Sonne rechtzeitig auf das Ziel laden."""
+        c = self.cfg.charging
+        if not c.enabled or self.boost_until is not None:
+            return
+        now = self.clock()
+        p = charge_plan(c, self.cfg.home.tariff, now, live.soc_percent, live.pv_w)
+        self.charge_plan = p
+        probe = "[Probe] " if c.dry_run else ""
+        if p.active:
+            renew = self.charge_sent_until is None or (self.charge_sent_until - now) < timedelta(minutes=5)
+            if not c.dry_run and renew:
+                await self.backend.set_boost_charging(p.seconds, p.watts)
+                self.charge_sent_until = now + timedelta(seconds=p.seconds)
+            if not self.charge_active:
+                self.event("info", f"{probe}Günstig-Laden: {p.watts:.0f} W aus dem Netz, Akku {live.soc_percent:.0f} % → "
+                                   f"{c.target_percent:.0f} % bis {p.window_end:%H:%M} (≈{p.needed_wh:.0f} Wh)")
+            self.charge_active = True
+        elif self.charge_active:
+            if not c.dry_run:
+                await self.backend.set_boost_charging(0, 0)
+            self.charge_sent_until = None
+            self.charge_active = False
+            self.event("info", f"{probe}Günstig-Laden beendet: {p.reason}")
 
     def _update_leader(self, live: LiveValues, stream: StreamState) -> None:
         strategy = self.cfg.ecoflow_strategy
@@ -375,6 +405,12 @@ class Controller:
             "boost": boost,
             "boost_preset": {"watts": self.cfg.boost_watts, "minutes": self.cfg.boost_minutes},
             "stream": stream,
+            "charging": {
+                "enabled": self.cfg.charging.enabled,
+                "dry_run": self.cfg.charging.dry_run,
+                "active": self.charge_active,
+                "plan": self.charge_plan.to_dict() if self.charge_plan else None,
+            },
             "schedule": [
                 {
                     "name": r.name,

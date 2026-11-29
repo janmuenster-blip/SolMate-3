@@ -325,6 +325,13 @@ function renderBatteries(list) {
     else if (b.battery_w < -5) state = `entlädt ${fmt(-b.battery_w)} W`;
     else state = "Ruhe";
     if (b.online && b.out_w > 5) state += ` · gibt ${fmt(b.out_w)} W ab`;
+    const ch = b.charge, probe = ch && ch.dry_run ? " (Probe)" : "";
+    if (ch && ch.active) {
+      const until = (ch.reason.match(/bis (\d\d:\d\d)/) || [])[1];
+      state = `💶 Günstig-Laden${until ? " bis " + until : ""}${probe}`;
+    } else if (ch && ch.reason && /^Start um/.test(ch.reason)) {
+      state += ` · 💶 ab ${esc(ch.reason.slice(9))}${probe}`;
+    }
     return `<div class="bat" title="${esc(b.error || "")}"><div class="ring">${ring(p, color)}<div class="pct num"><span>${p == null ? "–" : fmt(p) + "<span class='unit'>%</span>"}</span></div></div>
       <div class="name">${esc(b.name)}</div><div class="state">${state}</div></div>`;
   }).join("");

@@ -142,3 +142,19 @@ async def test_reconnects_after_drop():
     finally:
         await client.stop()
         await server.close()
+
+
+async def test_boost_request_field_names():
+    """Feldnamen laut get_api_info eines echten SolMate 3 (Firmware 1.2.6)."""
+    from solmate_os.client import SolMateClient
+    sent = []
+
+    class Probe(SolMateClient):
+        async def request(self, route, data=None):
+            sent.append((route, data))
+
+    c = Probe("S1", "pw", local=True)
+    await c.set_boost(1800, 800)
+    await c.set_boost_charging(3600, 1150)
+    assert sent == [("set_boost_injection", {"set_time": 1800, "set_wattage": 800}),
+                    ("set_boost_charging", {"set_time": 3600, "wattage": 1150})]

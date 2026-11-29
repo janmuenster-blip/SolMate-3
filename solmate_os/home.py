@@ -432,6 +432,9 @@ class HomeService:
                 "name": "SolMate 3", "kind": "solmate", "soc_percent": l.soc_percent, "pv_w": l.pv_w,
                 "out_w": l.inject_w, "battery_w": l.battery_w, "online": ctl.online,
                 "error": None if ctl.online else ctl.last_error,
+                "charge": {"active": ctl.charge_active, "dry_run": ctl.cfg.charging.dry_run,
+                           "reason": ctl.charge_plan.reason if ctl.charge_plan else None}
+                if ctl.cfg.charging.enabled else None,
             })
         elif ctl is not None:  # noch nie erreicht (z. B. beim Start offline): trotzdem anzeigen
             out.append({

@@ -26,6 +26,11 @@ log = logging.getLogger(__name__)
 CLOUD_URI = "wss://sol.eet.energy:9124"
 LOCAL_URI = "ws://sun2plug.local:9124/"
 CLOUD_DEVICE_ID = "solmate-os"
+# Feldnamen laut get_api_info und Weboberfläche eines echten SolMate 3 (Firmware 1.2.6):
+#   set_boost_charging  {"set_time": s, "wattage": W}
+#   set_boost_injection {"set_time": s, "set_wattage": W}
+BOOST_CHARGING_KEYS = ("set_time", "wattage")
+BOOST_INJECTION_KEYS = ("set_time", "set_wattage")
 LOCAL_DEVICE_ID = "local_webinterface"
 
 
@@ -231,5 +236,11 @@ class SolMateClient:
     async def set_min_battery_percent(self, percent: float) -> None:
         await self.request("set_user_minimum_battery_percentage", {"battery_percentage": int(percent)})
 
+    async def set_boost_charging(self, seconds: int, watts: float) -> None:
+        """Laden aus dem Netz für ``seconds`` mit ``watts`` (0 Sekunden = beenden)."""
+        keys = BOOST_CHARGING_KEYS
+        await self.request("set_boost_charging", {keys[0]: int(seconds), keys[1]: int(watts)})
+
     async def set_boost(self, seconds: int, watts: float) -> None:
-        await self.request("set_boost_injection", {"time": int(seconds), "wattage": int(watts)})
+        keys = BOOST_INJECTION_KEYS
+        await self.request("set_boost_injection", {keys[0]: int(seconds), keys[1]: int(watts)})

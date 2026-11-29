@@ -79,6 +79,17 @@ household_limit_w = 800      # SolMate + Stream zusammen
 margin_w = 20                # kleiner Puffer gegen Netzeinspeisung
 deadband_w = 25              # kleinere Änderungen werden nicht gesendet
 
+[charging]
+# Günstig-Laden: bei zeitvariablem Tarif ([[home.tariff.prices]]) den SolMate im günstigen Zeitfenster,
+# wenn kaum Solarstrom kommt, so spät wie möglich auf target_percent laden – fertig zum Preiswechsel.
+enabled = false
+dry_run = true               # true = nur ins Protokoll schreiben, was passieren würde (zum Ausprobieren)
+target_percent = 100
+capacity_wh = 1600           # nutzbare Akkukapazität des SolMate
+max_charge_w = 1150          # Ladeleistung aus dem Netz
+pv_threshold_w = 50          # ab dieser Solarleistung nicht aus dem Netz laden
+margin_min = 30              # Puffer vor dem Preiswechsel
+
 [web]
 host = "0.0.0.0"             # 127.0.0.1 = nur dieser Rechner; 0.0.0.0 = ganzes Heimnetz (fürs iPhone nötig)
 port = 8080

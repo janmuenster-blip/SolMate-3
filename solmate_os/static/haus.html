@@ -163,6 +163,8 @@
   /* iPad quer (1024×768): alles ohne Scrollen auf einen Bildschirm */
   @media (orientation: landscape) and (max-height: 820px) {
     .bin .more { display: none; }
+    .banner { display: none; }   /* iPad quer: Hinweis steht in der Müll-Kachel */
+    #wasteinfo { color: var(--warn); font-weight: 700; }
     .ring { width: 54px; height: 54px; }
     canvas { height: 104px; }
     .c-cost .btn { padding: 6px 10px; }
@@ -186,6 +188,7 @@
     .loads { margin-top: 6px; }
   }
   /* iPhone (Hochformat, ~390–440 pt breit): eine Spalte, Daumen-freundlich */
+  @media not all and (orientation: landscape) and (max-height: 820px) { #wasteinfo { display: none; } }
   @media (max-width: 600px) {
     body { font-size: 14.5px; }
     .wrap { padding: 8px 12px calc(16px + env(safe-area-inset-bottom)); }
@@ -344,6 +347,7 @@ const binSvg = (c) => `<svg viewBox="0 0 42 48" aria-hidden="true"><rect x="3" y
 
 function renderWaste(w) {
   $("banner").hidden = !w.reminder; $("bannertext").textContent = w.reminder || "";
+  $("wasteinfo").textContent = w.reminder ? "🗑️ " + w.reminder.replace("Heute Abend rausstellen: ", "heute Abend raus: ") : "";
   $("wasteerr").hidden = !w.error; $("wasteerr").textContent = w.error || "";
   if (!w.configured) {
     $("bins").innerHTML = `<div class="muted">Noch kein Abfallkalender eingerichtet – siehe <code>[home.waste]</code> in der config.toml.</div>`;
@@ -386,6 +390,7 @@ function renderBatteries(list) {
     else if (b.battery_w < -5) state = `entlädt ${fmt(-b.battery_w)} W`;
     else state = "Ruhe";
     if (b.online && b.out_w > 5) state += ` · gibt ${fmt(b.out_w)} W ab`;
+    if (b.follow) state = `⇄ gleicht aus · ${fmt(b.follow)} W`;
     const ch = b.charge, probe = ch && ch.dry_run ? " (Probe)" : "";
     if (ch && ch.active) {
       const until = (ch.reason.match(/bis (\d\d:\d\d)/) || [])[1];

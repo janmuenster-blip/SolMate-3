@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from .charging import ChargeConfig
+from .follow import FollowConfig
 from .forecast import ForecastConfig, Plane
 from .shelly import ShellyDevice
 from .tariff import PricePeriod, Tariff
@@ -242,6 +243,7 @@ class Config:
     token_path: Path = Path.home() / ".config" / "solmate-os" / "tokens.json"
     home: HomeConfig = field(default_factory=HomeConfig)
     charging: ChargeConfig = field(default_factory=ChargeConfig)
+    follow: FollowConfig = field(default_factory=FollowConfig)
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "Config":
@@ -314,6 +316,7 @@ class Config:
         cfg.retention_days = int(sto.get("retention_days", cfg.retention_days))
         cfg.home = HomeConfig.from_dict(data.get("home", {}))
         cfg.charging = ChargeConfig.from_dict(data.get("charging", {}))
+        cfg.follow = FollowConfig.from_dict(data.get("follow", {}))
         if cfg.home.devices and cfg.mode != "simulator" and not (cfg.ecoflow_access_key and cfg.ecoflow_secret_key):
             raise ValueError("Hausansicht: für [[home.devices]] werden die EcoFlow-Schlüssel aus [ecoflow] benötigt.")
         if "token_path" in dev:

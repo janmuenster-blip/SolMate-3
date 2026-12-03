@@ -91,6 +91,15 @@ max_charge_w = 1150          # tatsächlich erreichte Ladeleistung (für die Pla
 pv_threshold_w = 50          # ab dieser Solarleistung nicht aus dem Netz laden
 margin_min = 30              # Puffer vor dem Preiswechsel
 
+[follow]
+# Verbrauch ausgleichen: was Stream und PowerStream beim Verbrauch der Steckdosen (Shelly + Smart Plugs)
+# nicht schaffen, speist der SolMate zusätzlich ein (per Boost, laufend nachgeführt). Der Stream lässt sich
+# über die EcoFlow-API nicht stellen – ausgeglichen wird deshalb nur über den SolMate. Schalter in der App.
+enabled = false
+base_load_w = 0              # Verbrauch, den keine Steckdose misst (Router, Licht …), wird mit ausgeglichen
+min_w = 50                   # kleinere Lücken regelt der SolMate selbst
+max_w = 800                  # höchstens so viel speist der SolMate dafür ein
+
 [web]
 host = "0.0.0.0"             # 127.0.0.1 = nur dieser Rechner; 0.0.0.0 = ganzes Heimnetz (fürs iPhone nötig)
 port = 8080

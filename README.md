@@ -119,6 +119,11 @@ Firmware/WLAN-Signal, Steuerung, Verlauf, Shelly-Steckdosen) · `/ecoflow` (**Ec
 Prognose, EcoFlow-Tageswerte, Smart Plugs). Einstellungen des Günstig-Ladens aus der App werden dauerhaft gespeichert
 und gelten vor der `config.toml`.
 
+**Verbrauch ausgleichen** (Schalter auf der SolMate-Seite, `[follow]`): Brauchen die Steckdosen mehr, als Stream und
+PowerStream gerade abgeben, speist der SolMate die Differenz zusätzlich ein (bis `max_w`, 800 W) und wird alle paar
+Sekunden nachgeführt. Boost und Günstig-Laden haben Vorrang. Den Stream kann die EcoFlow-API nicht auf eine Leistung
+stellen – er bleibt in seinem Modus, ausgeglichen wird nur über den SolMate.
+
 **Bedienen:** Ein Tipp auf eine Steckdosen-Kachel schaltet sie ein oder aus (nur mit `switchable = true` in der
 Konfiguration – Kühlschränke bewusst nicht freigeben). Ein Tipp auf die Kachel **SolMate 3** startet bzw. beendet den
 Boost (`[boost]`, z. B. 800 W für 10 min); während des Boosts leuchtet sie orange mit Countdown.

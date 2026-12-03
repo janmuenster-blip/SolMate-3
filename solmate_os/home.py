@@ -209,6 +209,8 @@ class HomeService:
             elif cfg.ecoflow_access_key and cfg.ecoflow_secret_key:
                 self.ecoflow = EcoFlowClient(cfg.ecoflow_access_key, cfg.ecoflow_secret_key, "", host=cfg.ecoflow_host)
                 self._own_ecoflow = True
+        if ctl is not None:
+            ctl.demand_provider = self.demand_snapshot
         self.sim_shelly = SimulatedShelly() if self.simulated and not self.home.shelly else None
         self.shelly_devices = self.sim_shelly.devices if self.sim_shelly else list(self.home.shelly)
         self.shelly_clients = {d.name: ShellyClient(d) for d in self.shelly_devices}
@@ -301,6 +303,28 @@ class HomeService:
         level = "warn" if stats["drops"] >= 3 or stats["offline_now"] else "info"
         self.ctl.event(level, msg)
         return {**stats, "signal": signal, "message": msg}
+
+    def demand_snapshot(self) -> dict[str, float]:
+        """Für „Verbrauch ausgleichen“: Steckdosen-Verbrauch und Abgabe von Stream/PowerStream (W)."""
+        plugs = 0.0
+        for d in self.shelly_devices:
+            st = self.shelly_state.get(d.name, {})
+            if d.role == "load" and st.get("online") and st.get("switch_on") is not False:
+                plugs += st.get("power_w") or 0.0
+        others = 0.0
+        for dev in self.devices:
+            st = self.device_state.get(dev.sn, {})
+            if dev.sn in self.device_error or not st:
+                continue
+            if st.get("kind") == "smartplug":
+                if st.get("switch_on") is not False:
+                    plugs += st.get("power_w") or 0.0
+            else:
+                others += st.get("out_w") or 0.0
+        ctl = self.ctl
+        if ctl is not None and ctl.last_stream is not None and not ctl.stream_error:
+            others += ctl.last_stream.feed_in_w or 0.0
+        return {"plugs_w": round(plugs, 1), "others_w": round(others, 1)}
 
     def _ecoflow_devices(self, energy: dict[str, Any]) -> list[dict[str, Any]]:
         """Stream-Einheiten und PowerStream mit allen gelesenen Werten (für die EcoFlow-Seite)."""
@@ -507,6 +531,8 @@ class HomeService:
                 "name": "SolMate 3", "kind": "solmate", "soc_percent": l.soc_percent, "pv_w": l.pv_w,
                 "out_w": l.inject_w, "battery_w": l.battery_w, "online": ctl.online,
                 "error": None if ctl.online else ctl.last_error,
+                "follow": (ctl.follow_state or {}).get("solmate_w") if ctl.cfg.follow.enabled
+                and (ctl.follow_state or {}).get("active") else None,
                 "charge": {"active": ctl.charge_active, "dry_run": ctl.cfg.charging.dry_run,
                            "reason": ctl.charge_plan.reason if ctl.charge_plan else None}
                 if ctl.cfg.charging.enabled else None,

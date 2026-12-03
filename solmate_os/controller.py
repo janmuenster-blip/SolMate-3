@@ -16,6 +16,7 @@ from typing import Any, Callable
 from .backend import SolMateBackend
 from .charging import ChargePlan, plan as charge_plan
 from .client import SolMateError
+from .follow import target as follow_target
 from .config import Config
 from .ecoflow import StreamState
 from .models import InjectionSettings, LiveValues
@@ -115,6 +116,14 @@ class Controller:
         self.boost_sent_w = 0.0
         self.boost_note: str | None = None
         self._apply_charging_overrides(storage.get_setting("charging") or {})
+        f = storage.get_setting("follow") or {}
+        if isinstance(f.get("enabled"), bool):
+            cfg.follow.enabled = f["enabled"]
+        # Verbrauch ausgleichen: liefert {"plugs_w", "others_w"} (wird von der Hausansicht gesetzt)
+        self.demand_provider: Callable[[], dict[str, float] | None] | None = None
+        self.follow_state: dict[str, Any] | None = None
+        self.follow_sent_w = 0.0
+        self.follow_until: datetime | None = None
         self.solmate_info: dict[str, Any] | None = None
         self.solmate_info_at: datetime | None = None
         self.charge_plan: ChargePlan | None = None
@@ -215,6 +224,7 @@ class Controller:
             if self.applied is None:
                 self.applied = await self.backend.get_injection_settings()
             await self._charge_tick(live)
+            await self._follow_tick()
 
             now = self.clock()
             if await self._boost_tick(now):
@@ -300,6 +310,58 @@ class Controller:
                     info[key] = None
         self.solmate_info, self.solmate_info_at = info, now
         return info
+
+    async def _stop_follow(self) -> None:
+        if self.follow_until is not None:
+            await self.backend.set_boost(0, 0)
+            self.event("info", "Verbrauch ausgleichen: SolMate regelt wieder selbst")
+        self.follow_until = None
+        self.follow_sent_w = 0.0
+
+    async def _follow_tick(self) -> None:
+        """Verbrauch ausgleichen: SolMate per Boost auf die Lücke zwischen Steckdosen und Stream/PowerStream stellen."""
+        c = self.cfg.follow
+        if not c.enabled or self.demand_provider is None:
+            if self.follow_until is not None:
+                await self._stop_follow()
+            self.follow_state = None
+            return
+        if self.boost_until is not None or self.charge_active:
+            # eigener Boost oder Günstig-Laden hat Vorrang
+            self.follow_until = None
+            self.follow_sent_w = 0.0
+            self.follow_state = {"paused": "Boost läuft" if self.boost_until else "Günstig-Laden läuft"}
+            return
+        snap = self.demand_provider() or {}
+        t = follow_target(c, snap.get("plugs_w", 0.0), snap.get("others_w", 0.0), self.cfg.legal_limit_w)
+        now = self.clock()
+        self.follow_state = {**t, "active": t["solmate_w"] > 0}
+        if t["solmate_w"] <= 0:
+            await self._stop_follow()
+            return
+        expiring = self.follow_until is None or (self.follow_until - now).total_seconds() < 60
+        if expiring or abs(t["solmate_w"] - self.follow_sent_w) >= c.deadband_w:
+            try:
+                await self.backend.set_boost(c.hold_s, t["solmate_w"])
+            except SolMateError as exc:
+                self.event("warn", f"Verbrauch ausgleichen: SolMate lehnt ab: {exc}")
+                self.follow_state["error"] = str(exc)
+                return
+            if self.follow_until is None:
+                self.event("info", f"Verbrauch ausgleichen: SolMate speist {t['solmate_w']} W ein "
+                                   f"(Steckdosen {t['demand_w']} W, Stream/PowerStream {t['others_w']} W)")
+            self.follow_until = now + timedelta(seconds=c.hold_s)
+            self.follow_sent_w = t["solmate_w"]
+
+    async def update_follow(self, enabled: bool) -> None:
+        async with self._lock:
+            self.cfg.follow.enabled = enabled
+            self.storage.set_setting("follow", {"enabled": enabled})
+            if not enabled:
+                await self._stop_follow()
+                self.follow_state = None
+            self.event("info", f"Verbrauch ausgleichen {'an' if enabled else 'aus'}")
+        self.poke()
 
     async def _charge_tick(self, live: LiveValues) -> None:
         """Günstig-Laden: im günstigen Tarif-Zeitfenster ohne Sonne rechtzeitig auf das Ziel laden."""
@@ -492,6 +554,13 @@ class Controller:
             "boost": boost,
             "boost_preset": {"watts": self.cfg.boost_watts, "minutes": self.cfg.boost_minutes},
             "stream": stream,
+            "follow": {
+                "enabled": self.cfg.follow.enabled,
+                "max_w": self.cfg.follow.max_w,
+                "base_load_w": self.cfg.follow.base_load_w,
+                "sent_w": self.follow_sent_w if self.follow_until else 0,
+                "state": self.follow_state,
+            },
             "charging": {
                 "enabled": self.cfg.charging.enabled,
                 "dry_run": self.cfg.charging.dry_run,

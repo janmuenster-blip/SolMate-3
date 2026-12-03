@@ -218,6 +218,14 @@ def create_app(ctl: Controller, home=None) -> web.Application:
         await ctl.update_charging(body)
         return web.json_response(ctl.status())
 
+    @routes.post("/api/follow")
+    async def follow(req: web.Request) -> web.Response:
+        body = await req.json()
+        if not isinstance(body, dict) or not isinstance(body.get("enabled"), bool):
+            raise web.HTTPBadRequest(text="'enabled' muss true/false sein")
+        await ctl.update_follow(body["enabled"])
+        return web.json_response(ctl.status())
+
     @routes.get("/api/solmate")
     async def solmate(req: web.Request) -> web.Response:
         fresh = req.query.get("fresh") == "1"

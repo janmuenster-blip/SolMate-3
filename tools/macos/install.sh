@@ -30,7 +30,8 @@ fi
 if [ "${1:-}" = "--uninstall" ]; then
   echo "Entferne Dienst …"
   sudo launchctl bootout "system/$LABEL" 2>/dev/null || true
-  sudo rm -f "$PLIST"
+  sudo launchctl bootout "system/$LABEL.awake" 2>/dev/null || true
+  sudo rm -f "$PLIST" "/Library/LaunchDaemons/$LABEL.awake.plist"
   sudo pmset -a disablesleep 0
   echo "Fertig. Der Mac schläft beim Zuklappen wieder normal. Daten und config.toml bleiben erhalten."
   exit 0
@@ -165,10 +166,40 @@ if [ -x "$FW" ] && "$FW" --getglobalstate 2>/dev/null | grep -q "enabled"; then
 fi
 
 # --- 4. Zugeklappt wach bleiben -------------------------------------------------------------------
-sudo pmset -a disablesleep 1          # auch zugeklappt nicht schlafen
-sudo pmset -a sleep 0                 # kein Ruhezustand nach Zeit
-sudo pmset -a displaysleep 2          # Bildschirm darf ausgehen
+PMSET_ARGS="disablesleep 1 sleep 0 standby 0 hibernatemode 0 powernap 0 tcpkeepalive 1 womp 1 displaysleep 2"
+# shellcheck disable=SC2086
+sudo pmset -a $PMSET_ARGS             # zugeklappt, nach Zeit und im Tiefschlaf (Standby) nicht schlafen
+sudo pmset -a lowpowermode 0 2>/dev/null || true
 sudo pmset -a autorestart 1 2>/dev/null || true   # nach Stromausfall starten (nicht jedes Modell)
+
+# Wachhalte-Dienst: setzt die Schlaf-Einstellungen bei jedem Start neu (macOS-Updates setzen sie teils
+# zurück) und hält das System mit caffeinate dauerhaft wach – auch ohne Anmeldung.
+AWAKE_LABEL="$LABEL.awake"
+AWAKE_PLIST="/Library/LaunchDaemons/$AWAKE_LABEL.plist"
+TMP_AWAKE="$(mktemp)"
+cat > "$TMP_AWAKE" <<PL
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>$AWAKE_LABEL</string>
+  <key>ProgramArguments</key>
+  <array><string>/bin/sh</string><string>-c</string>
+    <string>/usr/bin/pmset -a $PMSET_ARGS; exec /usr/bin/caffeinate -i -s -m</string></array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+</dict>
+</plist>
+PL
+plutil -lint "$TMP_AWAKE" >/dev/null
+sudo launchctl bootout "system/$AWAKE_LABEL" 2>/dev/null || true
+sleep 1
+sudo cp "$TMP_AWAKE" "$AWAKE_PLIST"
+rm -f "$TMP_AWAKE"
+sudo chown root:wheel "$AWAKE_PLIST"
+sudo chmod 644 "$AWAKE_PLIST"
+sudo launchctl bootstrap system "$AWAKE_PLIST" 2>/dev/null || sudo launchctl kickstart -k "system/$AWAKE_LABEL" || true
+echo "Wachhalte-Dienst aktiv (kein Ruhezustand, auch zugeklappt)."
 
 # --- Ergebnis -------------------------------------------------------------------------------------
 sleep 8

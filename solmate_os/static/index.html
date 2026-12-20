@@ -81,8 +81,17 @@
   .kpi .l { font-size: 12.5px; color: var(--muted); display: flex; align-items: center; gap: 5px; }
   .kpi .v { font-size: 22px; font-weight: 700; line-height: 1.15; }
   .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
-  .boostline { margin-top: 10px; font-size: 13.5px; color: var(--muted); }
+  .boostrow { margin-top: 10px; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .boostline { font-size: 13.5px; color: var(--muted); min-width: 0; }
   .boostline b { color: var(--warn); }
+  /* Boost-Dauer in 5-min-Schritten: − 10 min + */
+  .bstep { display: flex; align-items: center; gap: 4px; flex: none; }
+  .bstep button { width: 44px; height: 44px; border-radius: 12px; border: 1px solid var(--line); background: var(--soft);
+                  color: var(--text); font: inherit; font-size: 22px; font-weight: 600; line-height: 1; cursor: pointer; padding: 0; }
+  .bstep button:active { transform: scale(.94); }
+  .bstep button:disabled { opacity: .35; }
+  .bstep span { min-width: 58px; text-align: center; font-weight: 650; font-variant-numeric: tabular-nums; }
+  .boosting ~ .boostrow .bstep button { border-color: var(--warn); }
 
   /* Schalter */
   .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0;
@@ -181,7 +190,7 @@
           <div class="kpi"><div class="l">Einspeisegrenze</div><div class="v num" id="lim">–</div></div>
         </div>
       </div>
-      <div class="boostline" id="boostline">⚡ Tippen startet den Boost</div>
+      <div class="boostrow"><div class="boostline" id="boostline">⚡ Tippen startet den Boost</div><div class="bstep" id="bstep"></div></div>
     </section>
 
     <section class="card c-charge">
@@ -297,12 +306,25 @@ function renderLive(s) {
   $("lim").innerHTML = s.applied ? `${fmt(s.applied.min_w)}–${fmt(s.applied.max_w)}<span class="unit">W</span>` : "–";
   renderBoost(s);
 }
+// Boost-Dauer: vor dem Start in 5-min-Schritten wählen (gemerkt pro Gerät, wie auf HOME), während des Boosts ±5 min
+function boostMinutes(p) {
+  let m = null;
+  try { m = Number(localStorage.getItem("boostMin")) || null; } catch (e) {}
+  return Math.min(p.max_minutes || 120, Math.max(p.step_minutes || 5, m || p.minutes));
+}
 function renderBoost(s) {
-  const b = s.boost, p = s.boost_preset;
+  const b = s.boost, p = s.boost_preset, st = p.step_minutes || 5, max = p.max_minutes || 120;
   $("live").classList.toggle("boosting", !!b);
   $("boostline").innerHTML = b
     ? `<b>⚡ Boost ${fmt(b.watts)} W · ${Math.floor(b.remaining_s / 60)}:${String(b.remaining_s % 60).padStart(2, "0")}</b> – tippen zum Beenden`
-    : s.online ? `⚡ Tippen startet den Boost (${fmt(p.watts)} W · ${fmt(p.minutes)} min)` : "SolMate nicht erreichbar";
+    : s.online ? `⚡ Tippen startet den Boost (${fmt(p.watts)} W)` : "SolMate nicht erreichbar";
+  if (!s.online) { $("bstep").innerHTML = ""; return; }
+  const m = boostMinutes(p);
+  $("bstep").innerHTML = b
+    ? `<button data-boost="-${st}" aria-label="${st} Minuten kürzer">−</button><span>${st} min</span>
+       <button data-boost="${st}" aria-label="${st} Minuten länger"${b.remaining_s + st * 60 > max * 60 ? " disabled" : ""}>+</button>`
+    : `<button data-boost="-${st}" aria-label="kürzer"${m <= st ? " disabled" : ""}>−</button><span>${m} min</span>
+       <button data-boost="${st}" aria-label="länger"${m >= max ? " disabled" : ""}>+</button>`;
 }
 
 function renderCharging(s) {
@@ -397,10 +419,15 @@ function drawChart(h) {
   g.font = "11px -apple-system, system-ui"; g.fillStyle = css("--muted"); g.strokeStyle = css("--line"); g.lineWidth = 1;
   if (rows.length < 2) { g.fillText("Noch keine Daten …", pad.l, pad.t + 20); $("legend").innerHTML = ""; return; }
   const all = rows.concat(srows).map(r => Date.parse(r.ts)), t0 = Math.min(...all), t1 = Math.max(...all);
-  const vals = rows.flatMap(r => [r.pv_w, r.inject_w]).concat(srows.flatMap(r => [r.feed_in_w || 0]));
-  const maxW = Math.max(100, ...vals) * 1.1, minW = Math.min(0, ...vals) * 1.1;
+  // Nur positive Werte: Einspeisung (bis 800 W Boost) und Laden aus dem Netz (bis 2500 W) als eigene Linien
+  const pos = rows.map(r => ({ ts: r.ts, pv_w: r.pv_w, soc: r.soc,
+    out_w: r.inject_w == null ? null : Math.max(0, r.inject_w),
+    grid_w: r.inject_w == null ? null : Math.max(0, -r.inject_w) }));
+  const vals = pos.flatMap(r => [r.pv_w || 0, r.out_w || 0, r.grid_w || 0]).concat(srows.map(r => r.feed_in_w || 0));
+  const peak = Math.max(...vals), charged = pos.some(r => r.grid_w > 20);
+  const maxW = charged || peak > 1000 ? 2500 : peak > 800 ? 1000 : 800, minW = 0;
   const x = (ts) => pad.l + (Date.parse(ts) - t0) / Math.max(1, t1 - t0) * pw;
-  const y = (v) => pad.t + (maxW - v) / (maxW - minW) * ph;
+  const y = (v) => pad.t + (maxW - Math.min(maxW, Math.max(0, v))) / (maxW - minW) * ph;
   const ys = (v) => pad.t + ph - v / 100 * ph;
   for (let i = 0; i <= 4; i++) {
     const yy = pad.t + ph * i / 4; g.beginPath(); g.moveTo(pad.l, yy); g.lineTo(pad.l + pw, yy); g.stroke();
@@ -417,9 +444,10 @@ function drawChart(h) {
     return true;
   };
   const legend = [];
-  if (line(rows, "pv_w", css("--pv"), y, { fill: true })) legend.push(["--pv", "Solar"]);
-  if (line(rows, "inject_w", css("--out"), y)) legend.push(["--out", "Einspeisung (− = Laden aus Netz)"]);
-  if (line(rows, "soc", css("--good"), ys, { dash: [4, 3] })) legend.push(["--good", "Ladestand %"]);
+  if (line(pos, "pv_w", css("--pv"), y, { fill: true })) legend.push(["--pv", "Solar"]);
+  if (line(pos, "out_w", css("--out"), y)) legend.push(["--out", "Einspeisung"]);
+  if (charged && line(pos, "grid_w", css("--bad"), y)) legend.push(["--bad", "Laden aus Netz"]);
+  if (line(pos, "soc", css("--good"), ys, { dash: [4, 3] })) legend.push(["--good", "Ladestand %"]);
   if (line(srows, "feed_in_w", css("--stream"), y, { width: 1.5 })) legend.push(["--stream", "Abgabe Stream"]);
   $("legend").innerHTML = legend.map(([v, n]) => `<span><i style="background:var(${v})"></i>${n}</span>`).join("");
 }
@@ -475,7 +503,20 @@ async function act(fn, ok) {
 $("live").onclick = () => {
   if (!state || !state.online) return;
   if (state.boost) act(() => api("/api/boost", { watts: 0, minutes: 0 }), "Boost beendet");
-  else act(() => api("/api/boost", {}), `Boost ${fmt(state.boost_preset.watts)} W für ${fmt(state.boost_preset.minutes)} min`);
+  else {
+    const m = boostMinutes(state.boost_preset);
+    act(() => api("/api/boost", { minutes: m }), `Boost ${fmt(state.boost_preset.watts)} W für ${fmt(m)} min`);
+  }
+};
+$("bstep").onclick = (ev) => {
+  const btn = ev.target.closest("button"); if (!btn || !state) return;
+  const d = Number(btn.dataset.boost);
+  if (state.boost) { act(() => api("/api/boost", { adjust_minutes: d }), d > 0 ? `Boost +${d} min` : `Boost ${d} min`); return; }
+  try {
+    localStorage.setItem("boostMin", String(boostMinutes(state.boost_preset) + d));
+    localStorage.setItem("boostMin", String(boostMinutes(state.boost_preset)));  // auf Grenzen begrenzen
+  } catch (e) {}
+  renderBoost(state);
 };
 $("sw-enabled").onclick = () => act(() => api("/api/charging", { enabled: !state.charging.enabled }),
   state && state.charging.enabled ? "Günstig-Laden aus" : "Günstig-Laden an");
@@ -497,7 +538,12 @@ $("manual").onsubmit = (ev) => {
 };
 window.addEventListener("resize", () => drawChart(lastHistory));
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { refresh(true); loadDetails(false); loadPlugs(); } });
-setInterval(() => { if (state && state.boost && state.boost.remaining_s > 0) { state.boost.remaining_s--; renderBoost(state); } }, 1000);
+setInterval(() => {  // nur den Countdown-Text ändern, die Knöpfe bleiben stehen (sonst gehen Tipps verloren)
+  if (!state || !state.boost || state.boost.remaining_s <= 0) return;
+  const b = state.boost; b.remaining_s--;
+  const t = $("boostline").querySelector("b");
+  if (t) t.textContent = `⚡ Boost ${fmt(b.watts)} W · ${Math.floor(b.remaining_s / 60)}:${String(b.remaining_s % 60).padStart(2, "0")}`;
+}, 1000);
 if ("serviceWorker" in navigator && window.isSecureContext) navigator.serviceWorker.register("/sw.js").catch(() => {});
 
 refresh(true); loadDetails(false); loadPlugs();

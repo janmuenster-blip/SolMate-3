@@ -119,6 +119,10 @@ Firmware/WLAN-Signal, Steuerung, Verlauf, Shelly-Steckdosen) · `/ecoflow` (**Ec
 Prognose, EcoFlow-Tageswerte, Smart Plugs). Einstellungen des Günstig-Ladens aus der App werden dauerhaft gespeichert
 und gelten vor der `config.toml`.
 
+**Boost-Dauer:** Mit − und + neben dem Boost (HOME-Kachel „SolMate 3“ und SolMate-Seite) die Dauer in
+5-Minuten-Schritten wählen (5–120 min, gemerkt pro Gerät); während eines Boosts verlängern bzw. verkürzen − und + ihn
+um 5 Minuten. Lange Boosts sendet SolMate OS in 10-Minuten-Stücken und erneuert sie vor Ablauf.
+
 **Verbrauch ausgleichen** (Schalter auf der SolMate-Seite, `[follow]`): Brauchen die Steckdosen mehr, als Stream und
 PowerStream gerade abgeben, speist der SolMate die Differenz zusätzlich ein (bis `max_w`, 800 W) und wird alle paar
 Sekunden nachgeführt. Boost und Günstig-Laden haben Vorrang. Den Stream kann die EcoFlow-API nicht auf eine Leistung

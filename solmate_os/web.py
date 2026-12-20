@@ -234,10 +234,14 @@ def create_app(ctl: Controller, home=None) -> web.Application:
     @routes.post("/api/boost")
     async def boost(req: web.Request) -> web.Response:
         body = await req.json() if req.can_read_body else {}
+        adjust = _number(body, "adjust_minutes") if "adjust_minutes" in body else None
         minutes = _number(body, "minutes", ctl.cfg.boost_minutes)
         watts = _number(body, "watts", ctl.cfg.boost_watts)
         try:
-            await ctl.start_boost(minutes, watts)
+            if adjust is not None:  # laufenden Boost verlängern/verkürzen
+                await ctl.adjust_boost(adjust)
+            else:
+                await ctl.start_boost(minutes, watts)
         except SolMateError as exc:
             raise web.HTTPBadGateway(text=f"SolMate lehnt den Boost ab: {exc}")
         except (OSError, ConnectionError, asyncio.TimeoutError):

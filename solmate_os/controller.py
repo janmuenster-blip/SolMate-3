@@ -24,6 +24,8 @@ from .storage import Storage
 
 log = logging.getLogger(__name__)
 
+BOOST_MAX_MIN = 120  # längster Boost, der sich in der App einstellen lässt
+BOOST_CHUNK_S = 600  # so lange gilt ein einzelner Boost-Befehl; wird vor Ablauf erneuert
 MAX_MIN_INJECTION_W = 200.0  # Obergrenze der SolMate-Firmware für set_user_minimum_injection
 
 
@@ -114,6 +116,7 @@ class Controller:
         self.boost_requested_w = 0.0
         self.boost_total_s = 0
         self.boost_sent_w = 0.0
+        self.boost_sent_until: datetime | None = None  # bis wann der SolMate den letzten Befehl ausführt
         self.boost_note: str | None = None
         self._apply_charging_overrides(storage.get_setting("charging") or {})
         f = storage.get_setting("follow") or {}
@@ -452,36 +455,68 @@ class Controller:
             return False
         watts, note = self._boost_allowed()
         self.boost_note = note
-        if abs(watts - self.boost_sent_w) >= self.cfg.coord_deadband_w:
-            remaining = int((self.boost_until - now).total_seconds())
+        expiring = (self.boost_sent_until is not None and self.boost_sent_until < self.boost_until
+                    and (self.boost_sent_until - now).total_seconds() < 60)
+        if expiring or abs(watts - self.boost_sent_w) >= self.cfg.coord_deadband_w:
             try:
-                await self.backend.set_boost(remaining, watts)
+                await self._send_boost(now, watts)
             except SolMateError as exc:  # nicht jede Runde erneut versuchen
                 self.boost_until = None
                 self.boost_note = None
                 self.event("warn", f"Boost abgebrochen – SolMate lehnt ab: {exc}")
                 return False
-            self.boost_sent_w = watts
         return True
+
+    async def _send_boost(self, now: datetime, watts: float) -> None:
+        """Boost-Befehl in Stücken von höchstens BOOST_CHUNK_S senden; _boost_tick erneuert vor Ablauf.
+
+        So funktionieren auch lange oder nachträglich verlängerte Boosts, ohne dass der SolMate eine
+        bestimmte Höchstdauer kennen muss – und endet SolMate OS unerwartet, hört der SolMate von selbst auf.
+        """
+        assert self.boost_until is not None
+        seconds = max(1, min(int((self.boost_until - now).total_seconds()), BOOST_CHUNK_S))
+        await self.backend.set_boost(seconds, watts)
+        self.boost_sent_w = watts
+        self.boost_sent_until = now + timedelta(seconds=seconds)
 
     async def start_boost(self, minutes: float, watts: float) -> None:
         async with self._lock:
             if minutes <= 0 or watts <= 0:
                 await self._stop_boost()
                 return
+            minutes = min(minutes, BOOST_MAX_MIN)
             self.boost_requested_w = min(watts, self.cfg.legal_limit_w)
             allowed, note = self._boost_allowed()
+            now = self.clock()
+            previous = self.boost_until
+            self.boost_until = now + timedelta(minutes=minutes)
             try:
-                await self.backend.set_boost(int(minutes * 60), allowed)
+                await self._send_boost(now, allowed)
             except SolMateError as exc:
+                # erst nach erfolgreichem Befehl als laufend merken (sonst Wiederholung in jeder Runde)
+                self.boost_until = previous
                 self.event("warn", f"Boost nicht gestartet – SolMate lehnt ab: {exc}")
                 raise
-            # erst nach erfolgreichem Befehl als laufend merken (sonst Wiederholung in jeder Runde)
-            self.boost_until = self.clock() + timedelta(minutes=minutes)
             self.boost_total_s = int(minutes * 60)
             self.boost_note = note
-            self.boost_sent_w = allowed
             self.event("info", f"Boost: {allowed:.0f} W für {minutes:.0f} min" + (f" ({self.boost_note})" if self.boost_note else ""))
+        self.poke()
+
+    async def adjust_boost(self, delta_minutes: float) -> None:
+        """Laufenden Boost verlängern oder verkürzen (z. B. ±5 min); fällt die Restzeit unter 30 s, endet er."""
+        async with self._lock:
+            if self.boost_until is None:
+                return
+            now = self.clock()
+            remaining = (self.boost_until - now).total_seconds() + delta_minutes * 60
+            remaining = min(remaining, BOOST_MAX_MIN * 60)
+            if remaining < 30:
+                await self._stop_boost()
+            else:
+                self.boost_until = now + timedelta(seconds=remaining)
+                self.boost_total_s = max(self.boost_total_s + int(delta_minutes * 60), int(remaining))
+                await self._send_boost(now, self.boost_sent_w or self._boost_allowed()[0])
+                self.event("info", f"Boost {'verlängert' if delta_minutes > 0 else 'verkürzt'}: noch {remaining / 60:.0f} min")
         self.poke()
 
     async def _stop_boost(self) -> None:
@@ -491,6 +526,7 @@ class Controller:
         self.boost_until = None
         self.boost_note = None
         self.boost_sent_w = 0.0
+        self.boost_sent_until = None
 
     async def boost(self, seconds: int, watts: float) -> None:
         """Kompatibel zur Kommandozeile/REST: 0 Sekunden beendet den Boost."""
@@ -552,7 +588,8 @@ class Controller:
             "wifi_report": (lambda e: {"ts": e["ts"], "level": e["level"], "message": e["message"]} if e else None)(
                 self.storage.last_event("WLAN-Check")),
             "boost": boost,
-            "boost_preset": {"watts": self.cfg.boost_watts, "minutes": self.cfg.boost_minutes},
+            "boost_preset": {"watts": self.cfg.boost_watts, "minutes": self.cfg.boost_minutes,
+                             "step_minutes": 5, "max_minutes": BOOST_MAX_MIN},
             "stream": stream,
             "follow": {
                 "enabled": self.cfg.follow.enabled,

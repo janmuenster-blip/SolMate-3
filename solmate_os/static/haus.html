@@ -117,6 +117,18 @@
   .bat.sw:active { transform: scale(.97); }
   .bat.boosting { background: color-mix(in srgb, var(--warn) 18%, var(--card)); box-shadow: inset 0 0 0 2px var(--warn); }
   .bat.boosting .state { color: var(--warn); font-weight: 700; }
+  /* Boost-Dauer in 5-min-Schritten: − 10 min + */
+  .bstep { display: flex; align-items: center; justify-content: center; gap: 2px; margin-top: 4px; }
+  .bstep button, .ringrow > button { position: relative; width: 34px; height: 30px; border-radius: 9px; border: 1px solid var(--line);
+                  background: var(--soft); color: var(--text); font: inherit; font-size: 19px; font-weight: 600;
+                  line-height: 1; cursor: pointer; padding: 0; }
+  .bstep button::after, .ringrow > button::after { content: ""; position: absolute; inset: -7px -4px; }  /* Tippfläche ≥ 44 pt */
+  .bstep button:active, .ringrow > button:active { transform: scale(.92); }
+  .bstep button:disabled, .ringrow > button:disabled { opacity: .35; }
+  .bstep span { min-width: 56px; font-size: 13px; font-weight: 650; font-variant-numeric: tabular-nums; }
+  .bat.boosting .bstep button, .bat.boosting .ringrow > button { border-color: var(--warn); }
+  .ringrow { display: flex; align-items: center; justify-content: center; gap: 8px; }
+  .ringrow > button, .bmin { display: none; }
   .legend { display: flex; gap: 14px; font-size: 12px; color: var(--muted); margin-top: 6px; flex-wrap: wrap; }
   .legend i { display: inline-block; width: 12px; height: 3px; border-radius: 2px; margin-right: 5px; vertical-align: middle; }
   .days { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
@@ -184,6 +196,10 @@
     .wrap { padding-top: 6px; }
     .bat { padding: 6px; }
     .bat .name { margin-top: 2px; }
+    /* iPad quer: − und + links/rechts vom Ring statt eigener Zeile (sonst passt HOME nicht auf den Bildschirm) */
+    .bat .bstep { display: none; }
+    .ringrow > button { display: block; }
+    .bmin { display: inline; }
     .flow { margin-top: 8px; padding-top: 8px; }
     .loads { margin-top: 6px; }
   }
@@ -407,10 +423,13 @@ function renderBatteries(list) {
         cls += " boosting";
         state = `⚡ Boost ${fmt(a.watts)} W · ${Math.floor(a.remaining_s / 60)}:${String(a.remaining_s % 60).padStart(2, "0")}`;
       }
-      nameExtra = " ⚡";
+      nameExtra = " ⚡" + (a ? "" : `<span class="bmin"> ${boostMinutes(boostState)} min</span>`);
     }
-    return `<div class="${cls}" title="${esc(b.error || "")}"><div class="ring">${ring(p, color)}<div class="pct num"><span>${p == null ? "–" : fmt(p) + "<span class='unit'>%</span>"}</span></div></div>
-      <div class="name">${esc(b.name)}${nameExtra}</div><div class="state">${state}</div></div>`;
+    const boostable = cls.includes("boostable");
+    const [minus, plus] = boostable ? boostButtons(boostState) : ["", ""];
+    const ringHtml = `<div class="ring">${ring(p, color)}<div class="pct num"><span>${p == null ? "–" : fmt(p) + "<span class='unit'>%</span>"}</span></div></div>`;
+    return `<div class="${cls}" title="${esc(b.error || "")}"><div class="ringrow bstep-side">${minus}${ringHtml}${plus}</div>
+      <div class="name">${esc(b.name)}${nameExtra}</div><div class="state">${state}</div>${boostable ? boostStepper(boostState) : ""}</div>`;
   }).join("");
 }
 
@@ -603,21 +622,61 @@ $("loads").addEventListener("click", async (ev) => {
 });
 
 let boostState = null;
+// Boost-Dauer: vor dem Start in 5-min-Schritten wählen (gemerkt pro Gerät), während des Boosts ±5 min
+function boostMinutes(b) {
+  let m = null;
+  try { m = Number(localStorage.getItem("boostMin")) || null; } catch (e) {}
+  const max = b.preset.max_minutes || 120, st = b.preset.step_minutes || 5;
+  return Math.min(max, Math.max(st, m || b.preset.minutes));
+}
+function boostButtons(b) {  // − und + (für die Anordnung neben dem Ring)
+  const st = b.preset.step_minutes || 5, max = b.preset.max_minutes || 120;
+  const m = boostMinutes(b), left = b.active ? b.active.remaining_s : m * 60;
+  const lo = !b.active && m <= st, hi = b.active ? left + st * 60 > max * 60 : m >= max;
+  return [`<button data-boost="-${st}" aria-label="${st} Minuten kürzer"${lo ? " disabled" : ""}>−</button>`,
+          `<button data-boost="${st}" aria-label="${st} Minuten länger"${hi ? " disabled" : ""}>+</button>`];
+}
+function boostStepper(b) {
+  const st = b.preset.step_minutes || 5, max = b.preset.max_minutes || 120;
+  if (b.active) {
+    const left = b.active.remaining_s;
+    return `<div class="bstep"><button data-boost="-${st}" aria-label="${st} Minuten kürzer">−</button>
+      <span>${st} min</span><button data-boost="${st}" aria-label="${st} Minuten länger"${left + st * 60 > max * 60 ? " disabled" : ""}>+</button></div>`;
+  }
+  const m = boostMinutes(b);
+  return `<div class="bstep"><button data-boost="-${st}" aria-label="kürzer"${m <= st ? " disabled" : ""}>−</button>
+    <span>${m} min</span><button data-boost="${st}" aria-label="länger"${m >= max ? " disabled" : ""}>+</button></div>`;
+}
 $("bats").addEventListener("click", async (ev) => {
   if (!ev.target.closest(".bat.boostable")) return;
   const b = boostState; if (!b) return;
+  const stepBtn = ev.target.closest(".bstep button, .ringrow > button");
+  if (ev.target.closest(".bstep") && !stepBtn) return;  // Tipp neben die Knöpfe: nichts tun
   try {
-    if (b.active) {
+    if (stepBtn) {
+      const d = Number(stepBtn.dataset.boost);
+      if (b.active) {
+        await api("/api/boost", { adjust_minutes: d }); toast(d > 0 ? `Boost +${d} min` : `Boost ${d} min`);
+      } else {
+        try { localStorage.setItem("boostMin", String(boostMinutes(b) + d)); } catch (e) {}
+        try { localStorage.setItem("boostMin", String(boostMinutes(b))); } catch (e) {}  // auf Grenzen begrenzen
+        renderBatteries(data.batteries); return;
+      }
+    } else if (b.active) {
       await api("/api/boost", { watts: 0, minutes: 0 }); toast("Boost beendet");
     } else {
-      await api("/api/boost", {}); toast(`Boost ${fmt(b.preset.watts)} W für ${fmt(b.preset.minutes)} min`);
+      const m = boostMinutes(b);
+      await api("/api/boost", { minutes: m }); toast(`Boost ${fmt(b.preset.watts)} W für ${fmt(m)} min`);
     }
   } catch (e) { toast("Fehler: " + e.message); }
   refresh();
 });
 setInterval(() => {  // Countdown sekündlich weiterzählen
   if (boostState && boostState.active && boostState.active.remaining_s > 0 && data) {
-    boostState.active.remaining_s--; renderBatteries(data.batteries);
+    const a = boostState.active; a.remaining_s--;
+    // nur den Countdown-Text ändern – ein Neuaufbau der Kachel würde gerade getippte Knöpfe verschlucken
+    const el = document.querySelector(".bat.boostable .state");
+    if (el) el.textContent = `⚡ Boost ${fmt(a.watts)} W · ${Math.floor(a.remaining_s / 60)}:${String(a.remaining_s % 60).padStart(2, "0")}`;
   }
 }, 1000);
 

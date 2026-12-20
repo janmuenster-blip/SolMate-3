@@ -136,3 +136,35 @@ async def test_rejected_boost_is_not_retried_and_stays_online(tmp_path):
         await ctl.tick()
     assert Rejecting.calls == 1 and ctl.online
     assert any("Boost nicht gestartet" in e["message"] for e in ctl.storage.events())
+
+
+async def test_long_boost_is_sent_in_chunks_and_can_be_adjusted(tmp_path):
+    """Boost in 5-Minuten-Schritten: lange Boosts in 10-min-Stücken senden, vor Ablauf erneuern;
+    ±5 min verlängert/verkürzt den laufenden Boost, unter 30 s Rest endet er."""
+    now = [at(0, 12)]
+
+    class Rec(SimulatedSolMate):
+        calls = []
+
+        async def set_boost(self, seconds, watts):
+            Rec.calls.append((seconds, watts)); await super().set_boost(seconds, watts)
+
+    cfg = Config.from_dict({"control": {"enabled": False}})
+    ctl = Controller(cfg, Rec(seed=1), Storage(tmp_path / "db"), clock=lambda: now[0])
+    await ctl.start_boost(25, 800)
+    assert Rec.calls[-1] == (600, 800)                       # erstes Stück: 10 min
+    assert ctl.status()["boost"]["remaining_s"] == 25 * 60
+    now[0] += timedelta(minutes=9, seconds=30)               # Stück läuft in 30 s ab → erneuern
+    await ctl._boost_tick(now[0])
+    assert Rec.calls[-1] == (600, 800) and len(Rec.calls) == 2
+    await ctl.adjust_boost(5)                                # +5 min
+    assert ctl.status()["boost"]["remaining_s"] == (25 - 9.5 + 5) * 60
+    now[0] += timedelta(minutes=10)
+    await ctl._boost_tick(now[0])                            # Rest 10,5 min → letztes volles Stück
+    await ctl.adjust_boost(-5)
+    assert ctl.status()["boost"]["remaining_s"] == 5.5 * 60
+    assert Rec.calls[-1] == (330, 800)                       # letztes Stück endet genau mit dem Boost
+    await ctl.adjust_boost(-10)                              # unter 0 → Boost aus
+    assert ctl.boost_until is None and Rec.calls[-1] == (0, 0)
+    await ctl.start_boost(500, 800)                          # Obergrenze 120 min
+    assert ctl.status()["boost"]["remaining_s"] == 120 * 60

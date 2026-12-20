@@ -5,16 +5,19 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
-from datetime import timedelta
+from datetime import date, timedelta
 from pathlib import Path
 
 from aiohttp import web
 
+from .client import SolMateError
 from .controller import Controller
 
 STATIC = Path(__file__).parent / "static"
 COOKIE = "solmate_os"
-PUBLIC = {"/login", "/manifest.webmanifest", "/sw.js", "/icon-180.png", "/icon-192.png", "/icon-512.png"}
+PUBLIC = {
+    "/login", "/manifest.webmanifest", "/haus.webmanifest", "/sw.js", "/icon-180.png", "/icon-192.png", "/icon-512.png",
+}
 
 
 def _number(body: dict, key: str, default: float | None = None) -> float:
@@ -40,10 +43,15 @@ input{background:#1b2029;color:inherit;text-align:center;font-size:24px;letter-s
 button{background:#5b9cf0;color:#fff;border:0;font-weight:600}p{color:#ef6b6b;text-align:center;margin:0}</style>
 </head><body><form method="post" action="/login"><h1 style="text-align:center;margin:0 0 8px">SolMate</h1>
 <input name="pin" type="password" inputmode="numeric" autocomplete="current-password" placeholder="PIN" autofocus required>
-<button>Anmelden</button>__ERROR__</form></body></html>"""
+<input type="hidden" name="next" value="__NEXT__"><button>Anmelden</button>__ERROR__</form></body></html>"""
 
 
-def create_app(ctl: Controller) -> web.Application:
+def _login_page(error: str, nxt: str) -> str:
+    nxt = nxt if nxt in ("/", "/haus") else "/"
+    return LOGIN_PAGE.replace("__ERROR__", error).replace("__NEXT__", nxt)
+
+
+def create_app(ctl: Controller, home=None) -> web.Application:
     routes = web.RouteTableDef()
     pin = ctl.cfg.pin
 
@@ -55,28 +63,29 @@ def create_app(ctl: Controller) -> web.Application:
             if not (by_cookie or by_header):
                 if request.path.startswith("/api/"):
                     raise web.HTTPUnauthorized(text="PIN erforderlich")
-                raise web.HTTPFound("/login")
+                raise web.HTTPFound("/login?next=/haus" if request.path == "/haus" else "/login")
         response = await handler(request)
         if request.path.startswith("/api/"):
             response.headers["Cache-Control"] = "no-store"
         return response
 
     @routes.get("/login")
-    async def login_form(_: web.Request) -> web.Response:
+    async def login_form(req: web.Request) -> web.Response:
         if not pin:
             raise web.HTTPFound("/")
-        return web.Response(text=LOGIN_PAGE.replace("__ERROR__", ""), content_type="text/html")
+        return web.Response(text=_login_page("", req.query.get("next", "/")), content_type="text/html")
 
     @routes.post("/login")
     async def login(req: web.Request) -> web.Response:
         form = await req.post()
         if pin and hmac.compare_digest(str(form.get("pin", "")), pin):
-            resp = web.HTTPFound("/")
+            target = str(form.get("next", "/"))
+            resp = web.HTTPFound(target if target in ("/", "/haus") else "/")
             resp.set_cookie(COOKIE, _token(pin), max_age=400 * 24 * 3600, httponly=True, samesite="Strict")
             raise resp
         await asyncio.sleep(1.5)  # bremst Durchprobieren
         return web.Response(
-            text=LOGIN_PAGE.replace("__ERROR__", "<p>Falsche PIN</p>"), content_type="text/html", status=401
+            text=_login_page("<p>Falsche PIN</p>", str(form.get("next", "/"))), content_type="text/html", status=401
         )
 
     @routes.get("/")
@@ -86,6 +95,60 @@ def create_app(ctl: Controller) -> web.Application:
     @routes.get("/manifest.webmanifest")
     async def manifest(_: web.Request) -> web.FileResponse:
         return web.FileResponse(STATIC / "manifest.webmanifest", headers={"Content-Type": "application/manifest+json"})
+
+    @routes.get("/haus")
+    async def haus(_: web.Request) -> web.FileResponse:
+        return web.FileResponse(STATIC / "haus.html", headers={"Cache-Control": "no-cache"})
+
+    @routes.get("/ecoflow")
+    async def ecoflow_page(_: web.Request) -> web.FileResponse:
+        return web.FileResponse(STATIC / "ecoflow.html", headers={"Cache-Control": "no-cache"})
+
+    @routes.get("/haus.webmanifest")
+    async def haus_manifest(_: web.Request) -> web.FileResponse:
+        return web.FileResponse(STATIC / "haus.webmanifest", headers={"Content-Type": "application/manifest+json"})
+
+    @routes.get("/api/home")
+    async def home_status(_: web.Request) -> web.Response:
+        if home is None:
+            raise web.HTTPNotFound(text="Hausansicht nicht aktiv")
+        return web.json_response(home.summary())
+
+    @routes.post("/api/home/meter")
+    async def meter_reading(req: web.Request) -> web.Response:
+        if home is None:
+            raise web.HTTPNotFound(text="Hausansicht nicht aktiv")
+        body = await req.json()
+        try:
+            day = date.fromisoformat(body.get("day") or date.today().isoformat())
+        except (TypeError, ValueError):
+            raise web.HTTPBadRequest(text="'day' muss JJJJ-MM-TT sein")
+        if body.get("delete"):
+            ctl.storage.delete_meter_reading(day.isoformat())
+        else:
+            kwh = _number(body, "kwh")
+            if kwh < 0 or day > date.today():
+                raise web.HTTPBadRequest(text="Zählerstand ungültig")
+            ctl.storage.set_meter_reading(day.isoformat(), kwh)
+        return web.json_response(home.summary())
+
+    @routes.post("/api/home/plug")
+    async def plug(req: web.Request) -> web.Response:
+        if home is None:
+            raise web.HTTPNotFound(text="Hausansicht nicht aktiv")
+        body = await req.json()
+        name, on = body.get("name"), body.get("on")
+        if not isinstance(name, str) or not isinstance(on, bool):
+            raise web.HTTPBadRequest(text="'name' (Text) und 'on' (true/false) nötig")
+        try:
+            await home.set_plug(name, on)
+        except KeyError:
+            raise web.HTTPNotFound(text=f"Steckdose „{name}“ unbekannt")
+        except PermissionError as exc:
+            raise web.HTTPForbidden(text=str(exc))
+        except Exception as exc:
+            raise web.HTTPBadGateway(text=f"Schalten fehlgeschlagen: {exc}")
+        return web.json_response(home.summary())
 
     @routes.get("/sw.js")
     async def service_worker(_: web.Request) -> web.FileResponse:
@@ -142,12 +205,47 @@ def create_app(ctl: Controller) -> web.Application:
         )
         return web.json_response(ctl.status())
 
+    @routes.post("/api/charging")
+    async def charging(req: web.Request) -> web.Response:
+        body = await req.json()
+        if not isinstance(body, dict):
+            raise web.HTTPBadRequest(text="JSON-Objekt erwartet")
+        for key in ("enabled", "dry_run"):
+            if key in body and not isinstance(body[key], bool):
+                raise web.HTTPBadRequest(text=f"'{key}' muss true/false sein")
+        if "target_percent" in body:
+            _number(body, "target_percent")
+        await ctl.update_charging(body)
+        return web.json_response(ctl.status())
+
+    @routes.post("/api/follow")
+    async def follow(req: web.Request) -> web.Response:
+        body = await req.json()
+        if not isinstance(body, dict) or not isinstance(body.get("enabled"), bool):
+            raise web.HTTPBadRequest(text="'enabled' muss true/false sein")
+        await ctl.update_follow(body["enabled"])
+        return web.json_response(ctl.status())
+
+    @routes.get("/api/solmate")
+    async def solmate(req: web.Request) -> web.Response:
+        fresh = req.query.get("fresh") == "1"
+        return web.json_response(await ctl.solmate_details(0 if fresh else 600))
+
     @routes.post("/api/boost")
     async def boost(req: web.Request) -> web.Response:
         body = await req.json() if req.can_read_body else {}
+        adjust = _number(body, "adjust_minutes") if "adjust_minutes" in body else None
         minutes = _number(body, "minutes", ctl.cfg.boost_minutes)
         watts = _number(body, "watts", ctl.cfg.boost_watts)
-        await ctl.start_boost(minutes, watts)
+        try:
+            if adjust is not None:  # laufenden Boost verlängern/verkürzen
+                await ctl.adjust_boost(adjust)
+            else:
+                await ctl.start_boost(minutes, watts)
+        except SolMateError as exc:
+            raise web.HTTPBadGateway(text=f"SolMate lehnt den Boost ab: {exc}")
+        except (OSError, ConnectionError, asyncio.TimeoutError):
+            raise web.HTTPServiceUnavailable(text="SolMate ist gerade nicht erreichbar.")
         return web.json_response(ctl.status())
 
     app = web.Application(middlewares=[auth])

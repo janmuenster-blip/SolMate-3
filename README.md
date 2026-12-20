@@ -12,6 +12,8 @@ WebSocket-API von EET mit dem Gerät – entweder über den EET-Server oder dire
 
 ## Funktionen
 
+- **Hausansicht fürs iPad** (`/haus`): Müllabfuhr, Ladestand aller Akkus, PowerStream-Erzeugung mit Prognose,
+  EnBW-Stromtarif und Kosten auf einem Bildschirm – siehe [unten](#hausansicht-fürs-ipad)
 - **Boost-Button „800 W · 20 min“** ganz oben in der App: ein Tipp, volle Leistung, mit Countdown und Stopp
 - **Web-App fürs iPhone:** lässt sich auf den Home-Bildschirm legen, startet im Vollbild wie eine App, optional mit PIN
 - **EcoFlow-Stream-Anbindung:** SolMate und Stream teilen sich den Hausverbrauch, ohne gegeneinander zu arbeiten
@@ -77,6 +79,65 @@ Den Port **nicht** einfach im Router freigeben. Sicher und kostenlos geht es mit
 
 Über HTTPS hält die App zusätzlich ihre Oberfläche offline bereit (Service Worker).
 
+## Hausansicht fürs iPad
+
+Unter `http://<ip>:8080/haus` gibt es eine Übersicht für ein fest aufgestelltes iPad (optimiert für das
+iPad Pro 9,7" mit iPadOS 16, quer passt alles ohne Scrollen auf einen Bildschirm, hoch untereinander):
+
+| Kachel | Inhalt | Quelle |
+|---|---|---|
+| **Müllabfuhr** | Nächster Termin für Gelben Sack, Papier, Restmüll; Banner „Heute Abend rausstellen“ am Vortag | iCal-Link/-Datei der Gemeinde oder feste Rhythmen |
+| **Akkus** | Ladestand von SolMate 3, Stream und allen weiteren EcoFlow-Geräten, Laden/Entladen; Solar gesamt, Hausverbrauch, Netz | SolMate-API, EcoFlow-Developer-API, Smart Meter |
+| **Solar · PowerStream** | Erzeugung jetzt (PV1/PV2), Abgabe ins Haus, Ertrag heute; Prognose heute/morgen als Kurve mit Ist-Werten; Wetter für 3 Tage | EcoFlow-API, [Open-Meteo](https://open-meteo.com) (kostenlos, ohne Schlüssel) |
+| **Shelly** | Aktueller Hausverbrauch je Phase vom Shelly am Zählerkasten; einzelne Verbraucher (Steckdosen) mit Watt und kWh heute | Lokale Shelly-API (Gen1–Gen4) |
+| **Strom & Kosten** | Tarif, Netzbezug und Kosten heute/Monat, Ersparnis durch Solarstrom, Hochrechnung Guthaben/Nachzahlung, Zählerstand eintragen, Button zur EnBW-App | `[home.tariff]` + Smart Meter + eingetragene Zählerstände |
+
+**Einrichten** – alles im Abschnitt `[home]` der `config.toml` (Vorlage in `config.example.toml`):
+
+1. **Müllabfuhr:** Auf der Website Ihres Abfallwirtschaftsbetriebs den Abfuhrkalender für Ihre Straße als
+   iCal/ICS exportieren bzw. den Abo-Link kopieren und unter `[home.waste] ics_url` eintragen. Einträge werden über
+   Stichwörter zugeordnet („gelb“, „wertstoff“ → Gelber Sack; „papier“ → Papier; „rest“ → Restmüll), anpassbar
+   unter `[home.waste.types.*]`. Ohne Kalender gehen auch feste Rhythmen (`[[home.waste.rules]]`).
+2. **EcoFlow-Geräte:** `solmate-os -c config.toml ecoflow-devices` zeigt alle Seriennummern. Weitere Stream-Einheiten und
+   den PowerStream als `[[home.devices]]` eintragen. Prüfen: `solmate-os -c config.toml ecoflow-dump <SN>`.
+3. **Shelly (optional):** Jeden Shelly unter `[[home.shelly]]` mit seiner IP eintragen – `role = "grid"` für den
+   Zähler am Zählerkasten (Pro 3EM, 3EM, EM), `role = "load"` für einzelne Steckdosen/Verbraucher. Der Shelly muss im
+   selben Netz wie der Rechner sein; am besten im Router eine feste IP vergeben. Ein Shelly am Zählerkasten liefert
+   Netzbezug und Kosten auch ohne EcoFlow Smart Meter und hat Vorrang vor diesem.
+4. **Prognose:** Unter `[home.forecast]` Breiten-/Längengrad und je Modulfläche kWp, Neigung und Ausrichtung eintragen.
+5. **EnBW-Tarif:** EnBW bietet Privatkunden **keine offizielle Schnittstelle** an; ein automatischer Login in die EnBW-App
+   wäre unzuverlässig und verstößt gegen die Nutzungsbedingungen. Deshalb einmalig aus der EnBW-App bzw. „Mein EnBW“
+   übernehmen: Arbeitspreis, Grundpreis, Abschlag, Beginn des Abrechnungsjahres und Zählerstand zu diesem Datum.
+   Zählerstände trägt man dann in der Hausansicht ein (gleich wie in der EnBW-App) – daraus entsteht die Hochrechnung.
+   Der Button „EnBW-App öffnen“ führt zu „Mein EnBW“ (Ziel über `app_url` änderbar).
+   **Zeitvariable Tarife** (z. B. günstig 0–6 und 10–16 Uhr) werden mit `[[home.tariff.prices]]` eingetragen: Kosten und
+   Ersparnis werden dann mit dem Preis der jeweiligen Uhrzeit gerechnet, die Hausansicht zeigt den aktuellen Preis,
+   wann er wechselt, und was jede Shelly-Steckdose heute gekostet hat. `billing = "monthly"` für Monatsabrechnung.
+
+**Seiten:** `/haus` (HOME, Übersicht) · `/` (**SolMate**: SolMate 3, Günstig-Laden mit Schaltern, Details wie
+Firmware/WLAN-Signal, Steuerung, Verlauf, Shelly-Steckdosen) · `/ecoflow` (**EcoFlow**: Stream, PowerStream mit
+Prognose, EcoFlow-Tageswerte, Smart Plugs). Einstellungen des Günstig-Ladens aus der App werden dauerhaft gespeichert
+und gelten vor der `config.toml`.
+
+**Boost-Dauer:** Mit − und + neben dem Boost (HOME-Kachel „SolMate 3“ und SolMate-Seite) die Dauer in
+5-Minuten-Schritten wählen (5–120 min, gemerkt pro Gerät); während eines Boosts verlängern bzw. verkürzen − und + ihn
+um 5 Minuten. Lange Boosts sendet SolMate OS in 10-Minuten-Stücken und erneuert sie vor Ablauf.
+
+**Verbrauch ausgleichen** (Schalter auf der SolMate-Seite, `[follow]`): Brauchen die Steckdosen mehr, als Stream und
+PowerStream gerade abgeben, speist der SolMate die Differenz zusätzlich ein (bis `max_w`, 800 W) und wird alle paar
+Sekunden nachgeführt. Boost und Günstig-Laden haben Vorrang. Den Stream kann die EcoFlow-API nicht auf eine Leistung
+stellen – er bleibt in seinem Modus, ausgeglichen wird nur über den SolMate.
+
+**Bedienen:** Ein Tipp auf eine Steckdosen-Kachel schaltet sie ein oder aus (nur mit `switchable = true` in der
+Konfiguration – Kühlschränke bewusst nicht freigeben). Ein Tipp auf die Kachel **SolMate 3** startet bzw. beendet den
+Boost (`[boost]`, z. B. 800 W für 10 min); während des Boosts leuchtet sie orange mit Countdown.
+
+**Aufs iPad:** In Safari `http://<ip>:8080/haus` öffnen → Teilen → **„Zum Home-Bildschirm“**. Für den Dauerbetrieb unter
+Einstellungen → Anzeige & Helligkeit → Automatische Sperre „Nie“ wählen und das iPad am Netzteil lassen
+(ab iPadOS 16.4 hält die Seite den Bildschirm zusätzlich selbst wach). Die Seite aktualisiert sich alle 30 Sekunden.
+
+Im Simulator (Standard) zeigt die Hausansicht Beispielgeräte und eine simulierte Prognose.
+
 ## EcoFlow STREAM einbinden
 
 SolMate OS liest über die **offizielle EcoFlow-Developer-API** den Zustand des Stream-Systems und des
@@ -127,6 +188,8 @@ solmate-os -c config.toml ecoflow-dump                 # EcoFlow-Rohdaten zur Fe
 | GET | `/api/history?hours=24` | Messwerte-Verlauf (SolMate und Stream) |
 | GET | `/api/energy` | Energiebilanz heute und 7 Tage |
 | GET | `/api/events` | Ereignisprotokoll |
+| GET | `/api/home` | Hausansicht: Müll, Akkus, Solar + Prognose, Tarif und Kosten |
+| POST | `/api/home/meter` | Zählerstand `{"kwh": 14420.5, "day": "2026-11-22"}`; `{"day": …, "delete": true}` löscht |
 | POST | `/api/automatic` | `{"enabled": true}` |
 | POST | `/api/settings` | `{"min_w": 100, "max_w": 600, "reserve_percent": 20, "minutes": 60}` |
 | POST | `/api/boost` | `{}` = Voreinstellung (800 W, 20 min); `{"watts": 600, "minutes": 30}`; 0 Minuten = beenden |
@@ -162,6 +225,45 @@ WantedBy=multi-user.target
 sudo systemctl enable --now solmate-os
 ```
 
+## Als Dienst auf einem Mac (auch zugeklappt)
+
+Ein altes MacBook eignet sich gut als Dauerrechner. Das Skript `tools/macos/install.sh` richtet alles ein:
+Python-Umgebung, Hintergrunddienst (startet beim Hochfahren, auch ohne Anmeldung) und schaltet den Ruhezustand ab,
+damit der Mac **zugeklappt** weiterläuft.
+
+1. **Python 3.11+** von [python.org](https://www.python.org/downloads/macos/) installieren
+   („macOS 64-bit universal2 installer“), falls `python3 --version` eine ältere Version zeigt.
+2. Projekt auf den Mac holen (GitHub → „Code“ → „Download ZIP“, entpacken z. B. nach `~/solmate-os`)
+   und die eigene `config.toml` in diesen Ordner legen.
+3. Im Terminal:
+   ```bash
+   cd ~/solmate-os
+   ./tools/macos/install.sh
+   ```
+   macOS fragt einmal nach dem Mac-Passwort. Am Ende steht die Adresse fürs iPad, z. B. `http://MacBook.local:8080/haus`.
+4. Passwörter und Schlüssel (SolMate, EcoFlow, Shelly) in `~/.config/solmate-os/env` eintragen
+   (die Datei ist nur für Sie lesbar), dann `sudo launchctl kickstart -k system/de.solmate-os`.
+5. Mac zuklappen, am Netzteil lassen, fertig.
+
+| Aufgabe | Befehl |
+|---|---|
+| Protokoll ansehen | `tail -f ~/Library/Logs/solmate-os.log` |
+| Neu starten (z. B. nach Änderung der `config.toml`) | `sudo launchctl kickstart -k system/de.solmate-os` |
+| Aktualisieren | neue Version entpacken, `./tools/macos/install.sh` erneut ausführen |
+| Entfernen (Ruhezustand wieder normal) | `./tools/macos/install.sh --uninstall` |
+
+Hinweise:
+- Ist die macOS-Firewall an, gibt das Skript Python für eingehende Verbindungen frei (sonst erreichen iPad/iPhone
+  den Mac nicht – die Rückfrage von macOS sieht bei zugeklapptem Mac niemand).
+- **Von unterwegs:** [Tailscale](https://tailscale.com) auf Mac und iPhone/iPad installieren, mit demselben Konto
+  anmelden, beim Mac in der Verwaltung „Disable key expiry“ wählen. Dann `http://<mac-name>:8080/haus` öffnen.
+- Den Mac im WLAN lassen oder per Netzwerkkabel anschließen; im Router am besten eine feste IP vergeben.
+- Zugeklappt auf eine harte, freie Fläche legen (nicht aufs Sofa), damit die Wärme abziehen kann.
+- Alte Akkus können bei Dauerbetrieb am Netzteil anschwellen: Wölbt sich das Gehäuse oder schließt der Deckel nicht mehr
+  bündig, den Mac nicht weiter verwenden. Tools wie „AlDente“ begrenzen die Ladung auf z. B. 80 %.
+- Schläft der Mac zugeklappt trotzdem ein (einzelne Modelle/macOS-Versionen), alternativ einen externen Monitor
+  anschließen oder ihn aufgeklappt mit dunklem Bildschirm betreiben.
+
 ## Aufbau
 
 | Datei | Inhalt |
@@ -170,6 +272,11 @@ sudo systemctl enable --now solmate-os
 | `solmate_os/simulator.py` | Simulierter SolMate mit PV-, Batterie- und Wechselrichtermodell |
 | `solmate_os/ecoflow.py` | EcoFlow-API-Client (Signatur, Stream, Smart Meter) und Stream-Simulator |
 | `solmate_os/controller.py` | Regelautomatik und Entscheidungslogik |
+| `solmate_os/home.py` | Hausansicht: fasst alle Quellen zusammen, fragt weitere EcoFlow-Geräte ab |
+| `solmate_os/waste.py` | Abfallkalender (ICS mit Wiederholungen, feste Rhythmen) |
+| `solmate_os/forecast.py` | PV-Prognose über Open-Meteo |
+| `solmate_os/shelly.py` | Shelly-Strommessung über die lokale API (Gen1–Gen4) |
+| `solmate_os/tariff.py` | Stromkosten, Ersparnis, Jahreshochrechnung |
 | `solmate_os/storage.py` | SQLite-Speicher, Verlauf, Energiebilanz |
 | `solmate_os/web.py`, `static/` | REST-API, Web-App, Manifest, Service Worker, Icons |
 | `solmate_os/cli.py` | Kommandozeile |
@@ -196,7 +303,22 @@ Zum Ausprobieren ohne Geräte: in `config.toml` `[device] mode = "simulator"` un
   [ecoflow-public-api](https://github.com/htims1989/ecoflow-public-api) (Stream Ultra X). Bei anderen Stream-Modellen
   mit `ecoflow-dump` prüfen. Die REST-Abfrage liefert laut EcoFlow teils weniger Felder als MQTT.
 - Beim Boost wird Strom, den das Haus gerade nicht braucht, ins Netz eingespeist.
-- Am echten Gerät noch nicht getestet – bitte beim ersten Einsatz die Werte mit der SolMate-App vergleichen.
+- PowerStream-Werte: Feldnamen und Einheit (0,1 W) laut EcoFlow-Developer-Doku; bei Abweichungen `watts_scale`
+  in `[[home.devices]]` setzen. Die Prognose ist eine Schätzung aus Wetterdaten, keine Garantie.
+- Kosten ohne EcoFlow Smart Meter: dann wird nur die Ersparnis berechnet, nicht der Netzbezug.
+- **Mindesteinspeisung höchstens 200 W:** Die SolMate-Firmware (1.2.x) lehnt höhere Mindestwerte ab. Nachts – wenn
+  der SolMate nur über die Mindesteinspeisung zum Entladen gebracht werden kann – liefert er deshalb höchstens 200 W;
+  den Rest deckt im Zusammenspiel der Stream. Höhere Werte gehen nur kurzzeitig über den Boost.
+- **Lokale Schnittstelle (Firmware 1.2.6):** liefert `system_power` statt `inject_power` und kein `battery_flow`.
+  Einspeisung = `system_power` (abgeglichen mit der SolMate-App), Akku = Solar − Einspeisung.
+- Am echten SolMate 3 (Firmware 1.2.6, lokal per WLAN) geprüft: Live-Werte (abgeglichen mit der SolMate-App),
+  Einstellungen lesen, **Boost-Einspeisung starten/beenden**. Noch ungetestet: Regelautomatik (Zeitplan, Zusammenspiel
+  mit dem Stream) und Günstig-Laden im scharfen Modus – beim ersten Einsatz mit der SolMate-App vergleichen.
+- Boost-Befehle: `set_boost_injection` und `set_boost_charging` erwarten `{"set_time": s, "wattage": W}`. Die
+  Selbstbeschreibung des Geräts (`get_api_info`) nennt für den Einspeise-Boost fälschlich `set_wattage`.
+- STREAM (EcoFlow-API): Einspeiseleistung lässt sich nicht vorgeben – nur Betriebsmodus (Eigenverbrauch/KI),
+  Einspeisung an/aus und Reserve. Den „benutzerdefinierten Modus“ kann die API nicht wieder einschalten, deshalb
+  verändert SolMate OS den Stream nicht.
 
 ## Lizenz
 

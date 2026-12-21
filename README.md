@@ -1,9 +1,7 @@
-# SolMate OS – Home-App
+# SolMate OS
 
-Eine **Home-App fürs iPhone und iPad**, die alle Smart-Home-Geräte in einer Oberfläche zusammenführt –
-**IKEA DIRIGERA, Aqara (Hub M3, Türschloss U200 Lite), Home Connect, Comelit-Gegensprechanlage, HomeKit-Geräte,
-Sonos (inkl. Spotify-Favoriten) und Ecovacs-Saugroboter** – plus Steuer- und Überwachungssoftware für den
-**EET SolMate 3** (Balkon-Solarspeicher) mit Anbindung an das **EcoFlow-STREAM-System** (Stream Ultra/Pro/AC, Smart Meter).
+Steuer- und Überwachungssoftware für den **EET SolMate 3** (Balkon-Solarspeicher) – mit Web-App fürs iPhone
+und Anbindung an das **EcoFlow-STREAM-System** (Stream Ultra/Pro/AC, Smart Meter).
 
 Sie läuft auf einem Rechner im Heimnetz (z. B. Raspberry Pi, NAS, PC) und spricht über die offizielle
 WebSocket-API von EET mit dem Gerät – entweder über den EET-Server oder direkt im lokalen Netz.
@@ -14,6 +12,11 @@ WebSocket-API von EET mit dem Gerät – entweder über den EET-Server oder dire
 
 ## Funktionen
 
+- **Smart Home** (`/smarthome`): IKEA DIRIGERA, Aqara (Hub M3, Türschloss U200 Lite), Home Connect,
+  Comelit-Gegensprechanlage, HomeKit, Sonos mit Spotify-Favoriten und Ecovacs – Lichter, Steckdosen, Schalter
+  je Raum und gesamt, Szenen, Haustür mit Rückfrage – siehe [unten](#smart-home-smarthome)
+- **Hausansicht fürs iPad** (`/haus`): Müllabfuhr, Ladestand aller Akkus, PowerStream-Erzeugung mit Prognose,
+  EnBW-Stromtarif und Kosten auf einem Bildschirm – siehe [unten](#hausansicht-fürs-ipad)
 - **Boost-Button „800 W · 20 min“** ganz oben in der App: ein Tipp, volle Leistung, mit Countdown und Stopp
 - **Web-App fürs iPhone:** lässt sich auf den Home-Bildschirm legen, startet im Vollbild wie eine App, optional mit PIN
 - **EcoFlow-Stream-Anbindung:** SolMate und Stream teilen sich den Hausverbrauch, ohne gegeneinander zu arbeiten
@@ -29,18 +32,18 @@ WebSocket-API von EET mit dem Gerät – entweder über den EET-Server oder dire
 - **Simulator** zum Ausprobieren ohne Gerät
 - **REST-API** für Hausautomation (Home Assistant, ioBroker, Node-RED …)
 
-## Home-App
+## Smart Home (`/smarthome`)
 
-Vier Bereiche mit Tab-Leiste unten, im Stil einer Home-Ansicht (Verlaufshintergrund, Glas-Kacheln, eingeschaltete
+Die Seite `http://<ip>:8080/smarthome` – auf dem iPhone/iPad per „Zum Home-Bildschirm“ als eigene App „Zuhause“. Vier Bereiche mit Tab-Leiste unten, im Stil einer Home-Ansicht (Verlaufshintergrund, Glas-Kacheln, eingeschaltete
 Geräte hell mit farbigem Symbol):
 
 - **Zuhause:** Status oben (Klima, Licht, Sicherheit, Musik, laufende Hausgeräte), Schnellzugriff
   (alle Lichter aus/an, alle Steckdosen aus, Musik überall aus), Szenen, Favoriten, Haustür & Sicherheit, Musik,
-  Haushalt und eine Energie-Kachel
+  Haushalt und eine Energie-Kachel. Aus der HOME-Hausansicht führt „Geräte ›“ hierher.
 - **Räume:** alle Geräte je Raum, Raum mit einem Tipp an/aus
 - **Geräte:** nach Art (Lichter, Steckdosen, Schalter, Rollos, Schlösser, Türöffner, Lautsprecher, Hausgeräte,
   Saugroboter, Sensoren, Taster), jeweils „Alle an/aus“; darunter der Verbindungsstatus jeder Anbindung
-- **Energie:** die bisherige SolMate-/EcoFlow-Ansicht mit Boost-Button
+- **Energie:** SolMate-Werte, Boost und Sprung zur HOME-Hausansicht, SolMate- und EcoFlow-Seite
 
 **Bedienung:** Tippen schaltet Lichter, Steckdosen, Schalter und Musik. Langes Drücken (auf dem iPad auch „⋯“) öffnet
 die Details: Helligkeit, Lichtfarbe, Rollo-Position, Lautstärke, Titel, Sonos-Favoriten und -Gruppen, Hausgeräte-Status
@@ -50,22 +53,23 @@ mit Restzeit, Saugroboter mit Raumauswahl, Schloss und Türöffner.
 Gruppen und „Alle“-Schalter lassen Schlösser und Türen bewusst aus.
 
 Gebaut für **iPhone** (Ränder, Dynamic Island, Tab-Leiste) und **iPad ab iPadOS 16.7** (mehrspaltig, hoch und quer);
-es werden keine Funktionen ab Safari 17 verwendet. Ohne Geräte zeigt der Simulator ein **Demo-Zuhause**.
+es werden keine Funktionen ab Safari 17 verwendet. Ohne Geräte zeigt der Simulator ein **Demo-Zuhause**. Die Steckdosen der Hausansicht (`[[smarthome.shelly]]` mit
+`switchable = true`, EcoFlow Smart Plugs) erscheinen automatisch mit (abschalten: `haus_plugs = false`).
 
 ### Anbindungen einrichten
 
-Alles kommt in die `config.toml` (Vorlage mit allen Abschnitten: `config.example.toml`). Danach mit
+Alles kommt in den Abschnitt `[smarthome]` der `config.toml` (Vorlage mit allen Abschnitten: `config.example.toml`). Danach mit
 `solmate-os -c config.toml home-devices` prüfen, ob alles gefunden wird – dort stehen auch die Geräte-IDs für
 Umbenennen, Räume, Favoriten und eigene Szenen.
 
 | System | Weg | Einrichtung |
 |---|---|---|
-| **IKEA DIRIGERA** | lokal, offizielle Hub-Schnittstelle | `[home.ikea] host = "<IP>"`, dann `ikea-pair` und die Aktionstaste am Hub drücken |
+| **IKEA DIRIGERA** | lokal, offizielle Hub-Schnittstelle | `[smarthome.ikea] host = "<IP>"`, dann `ikea-pair` und die Aktionstaste am Hub drücken |
 | **Aqara** (Hub M3 und alles daran) | Aqara-Cloud (Open API) | kostenloses Konto auf developer.aqara.com, Projekt anlegen, App-ID/Key-ID/App-Key eintragen, dann `aqara-login` (Code per E-Mail/SMS) |
 | **Home Connect** | offizielle Cloud-API | Konto auf developer.home-connect.com, Anwendung mit „Device Flow“ registrieren, Client-ID/Secret eintragen, dann `homeconnect-login` |
 | **Comelit** Gegensprechanlage | lokal, ICONA-Protokoll (Port 64100) | IP der Innenstation und Benutzer-Token eintragen, mit `comelit-doors` prüfen |
-| **HomeKit**-Geräte | lokal (WLAN/LAN, Thread über Border-Router) | `pip install ".[homekit]"`, `homekit-discover`, dann `homekit-pair <ID> <Code> <Name>` |
-| **Sonos** | lokal (UPnP) | `[home.sonos]` – findet die Lautsprecher selbst (`sonos-discover`) |
+| **HomeKit**-Geräte | lokal (WLAN/LAN, Thread über Border-Router) | `pip install ".[homekit]"` (auf Intel-Macs vorher `xcode-select --install`), `homekit-discover`, dann `homekit-pair <ID> <Code> <Name>` |
+| **Sonos** | lokal (UPnP) | `[smarthome.sonos]` – findet die Lautsprecher selbst (`sonos-discover`) |
 | **Ecovacs** Deebot | Ecovacs-Cloud | `pip install ".[ecovacs]"` (Python 3.13), Konto der Ecovacs-App eintragen |
 
 **Zigbee und Thread:** Zigbee-Geräte kommen über ihren Hub (DIRIGERA oder Aqara M3). Reine HomeKit-über-Thread-Geräte
@@ -145,6 +149,65 @@ Den Port **nicht** einfach im Router freigeben. Sicher und kostenlos geht es mit
 
 Über HTTPS hält die App zusätzlich ihre Oberfläche offline bereit (Service Worker).
 
+## Hausansicht fürs iPad
+
+Unter `http://<ip>:8080/haus` gibt es eine Übersicht für ein fest aufgestelltes iPad (optimiert für das
+iPad Pro 9,7" mit iPadOS 16, quer passt alles ohne Scrollen auf einen Bildschirm, hoch untereinander):
+
+| Kachel | Inhalt | Quelle |
+|---|---|---|
+| **Müllabfuhr** | Nächster Termin für Gelben Sack, Papier, Restmüll; Banner „Heute Abend rausstellen“ am Vortag | iCal-Link/-Datei der Gemeinde oder feste Rhythmen |
+| **Akkus** | Ladestand von SolMate 3, Stream und allen weiteren EcoFlow-Geräten, Laden/Entladen; Solar gesamt, Hausverbrauch, Netz | SolMate-API, EcoFlow-Developer-API, Smart Meter |
+| **Solar · PowerStream** | Erzeugung jetzt (PV1/PV2), Abgabe ins Haus, Ertrag heute; Prognose heute/morgen als Kurve mit Ist-Werten; Wetter für 3 Tage | EcoFlow-API, [Open-Meteo](https://open-meteo.com) (kostenlos, ohne Schlüssel) |
+| **Shelly** | Aktueller Hausverbrauch je Phase vom Shelly am Zählerkasten; einzelne Verbraucher (Steckdosen) mit Watt und kWh heute | Lokale Shelly-API (Gen1–Gen4) |
+| **Strom & Kosten** | Tarif, Netzbezug und Kosten heute/Monat, Ersparnis durch Solarstrom, Hochrechnung Guthaben/Nachzahlung, Zählerstand eintragen, Button zur EnBW-App | `[home.tariff]` + Smart Meter + eingetragene Zählerstände |
+
+**Einrichten** – alles im Abschnitt `[home]` der `config.toml` (Vorlage in `config.example.toml`):
+
+1. **Müllabfuhr:** Auf der Website Ihres Abfallwirtschaftsbetriebs den Abfuhrkalender für Ihre Straße als
+   iCal/ICS exportieren bzw. den Abo-Link kopieren und unter `[home.waste] ics_url` eintragen. Einträge werden über
+   Stichwörter zugeordnet („gelb“, „wertstoff“ → Gelber Sack; „papier“ → Papier; „rest“ → Restmüll), anpassbar
+   unter `[home.waste.types.*]`. Ohne Kalender gehen auch feste Rhythmen (`[[home.waste.rules]]`).
+2. **EcoFlow-Geräte:** `solmate-os -c config.toml ecoflow-devices` zeigt alle Seriennummern. Weitere Stream-Einheiten und
+   den PowerStream als `[[home.devices]]` eintragen. Prüfen: `solmate-os -c config.toml ecoflow-dump <SN>`.
+3. **Shelly (optional):** Jeden Shelly unter `[[home.shelly]]` mit seiner IP eintragen – `role = "grid"` für den
+   Zähler am Zählerkasten (Pro 3EM, 3EM, EM), `role = "load"` für einzelne Steckdosen/Verbraucher. Der Shelly muss im
+   selben Netz wie der Rechner sein; am besten im Router eine feste IP vergeben. Ein Shelly am Zählerkasten liefert
+   Netzbezug und Kosten auch ohne EcoFlow Smart Meter und hat Vorrang vor diesem.
+4. **Prognose:** Unter `[home.forecast]` Breiten-/Längengrad und je Modulfläche kWp, Neigung und Ausrichtung eintragen.
+5. **EnBW-Tarif:** EnBW bietet Privatkunden **keine offizielle Schnittstelle** an; ein automatischer Login in die EnBW-App
+   wäre unzuverlässig und verstößt gegen die Nutzungsbedingungen. Deshalb einmalig aus der EnBW-App bzw. „Mein EnBW“
+   übernehmen: Arbeitspreis, Grundpreis, Abschlag, Beginn des Abrechnungsjahres und Zählerstand zu diesem Datum.
+   Zählerstände trägt man dann in der Hausansicht ein (gleich wie in der EnBW-App) – daraus entsteht die Hochrechnung.
+   Der Button „EnBW-App öffnen“ führt zu „Mein EnBW“ (Ziel über `app_url` änderbar).
+   **Zeitvariable Tarife** (z. B. günstig 0–6 und 10–16 Uhr) werden mit `[[home.tariff.prices]]` eingetragen: Kosten und
+   Ersparnis werden dann mit dem Preis der jeweiligen Uhrzeit gerechnet, die Hausansicht zeigt den aktuellen Preis,
+   wann er wechselt, und was jede Shelly-Steckdose heute gekostet hat. `billing = "monthly"` für Monatsabrechnung.
+
+**Seiten:** `/haus` (HOME, Übersicht) · `/` (**SolMate**: SolMate 3, Günstig-Laden mit Schaltern, Details wie
+Firmware/WLAN-Signal, Steuerung, Verlauf, Shelly-Steckdosen) · `/ecoflow` (**EcoFlow**: Stream, PowerStream mit
+Prognose, EcoFlow-Tageswerte, Smart Plugs). Einstellungen des Günstig-Ladens aus der App werden dauerhaft gespeichert
+und gelten vor der `config.toml`.
+
+**Boost-Dauer:** Mit − und + neben dem Boost (HOME-Kachel „SolMate 3“ und SolMate-Seite) die Dauer in
+5-Minuten-Schritten wählen (5–120 min, gemerkt pro Gerät); während eines Boosts verlängern bzw. verkürzen − und + ihn
+um 5 Minuten. Lange Boosts sendet SolMate OS in 10-Minuten-Stücken und erneuert sie vor Ablauf.
+
+**Verbrauch ausgleichen** (Schalter auf der SolMate-Seite, `[follow]`): Brauchen die Steckdosen mehr, als Stream und
+PowerStream gerade abgeben, speist der SolMate die Differenz zusätzlich ein (bis `max_w`, 800 W) und wird alle paar
+Sekunden nachgeführt. Boost und Günstig-Laden haben Vorrang. Den Stream kann die EcoFlow-API nicht auf eine Leistung
+stellen – er bleibt in seinem Modus, ausgeglichen wird nur über den SolMate.
+
+**Bedienen:** Ein Tipp auf eine Steckdosen-Kachel schaltet sie ein oder aus (nur mit `switchable = true` in der
+Konfiguration – Kühlschränke bewusst nicht freigeben). Ein Tipp auf die Kachel **SolMate 3** startet bzw. beendet den
+Boost (`[boost]`, z. B. 800 W für 10 min); während des Boosts leuchtet sie orange mit Countdown.
+
+**Aufs iPad:** In Safari `http://<ip>:8080/haus` öffnen → Teilen → **„Zum Home-Bildschirm“**. Für den Dauerbetrieb unter
+Einstellungen → Anzeige & Helligkeit → Automatische Sperre „Nie“ wählen und das iPad am Netzteil lassen
+(ab iPadOS 16.4 hält die Seite den Bildschirm zusätzlich selbst wach). Die Seite aktualisiert sich alle 30 Sekunden.
+
+Im Simulator (Standard) zeigt die Hausansicht Beispielgeräte und eine simulierte Prognose.
+
 ## EcoFlow STREAM einbinden
 
 SolMate OS liest über die **offizielle EcoFlow-Developer-API** den Zustand des Stream-Systems und des
@@ -204,20 +267,22 @@ solmate-os -c config.toml sonos-discover
 | GET | `/api/history?hours=24` | Messwerte-Verlauf (SolMate und Stream) |
 | GET | `/api/energy` | Energiebilanz heute und 7 Tage |
 | GET | `/api/events` | Ereignisprotokoll |
+| GET | `/api/home` | Hausansicht: Müll, Akkus, Solar + Prognose, Tarif und Kosten |
+| POST | `/api/home/meter` | Zählerstand `{"kwh": 14420.5, "day": "2026-11-22"}`; `{"day": …, "delete": true}` löscht |
+| GET | `/api/smarthome` | Smart Home: Räume, Geräte, Szenen, Verbindungsstatus |
+| POST | `/api/smarthome/device` | `{"id": "ikea:…", "on": true, "brightness": 60}`; auch `color_temp`, `position`, `volume`, `playing`, `locked` (+ `pin`) |
+| POST | `/api/smarthome/action` | `{"id": "comelit:opendoor-0", "action": "open", "pin": "…"}`; auch `stop`, `next`, `favorite`, `clean`, `dock` … |
+| POST | `/api/smarthome/group` | `{"target": "all_lights", "on": false}`; Ziele `all`, `all_plugs`, `room:Küche`, `room:Küche:light` … |
+| POST | `/api/smarthome/scene` | `{"id": "ikea:…"}` oder eigene Szene `{"id": "local:0"}` |
 | POST | `/api/automatic` | `{"enabled": true}` |
 | POST | `/api/settings` | `{"min_w": 100, "max_w": 600, "reserve_percent": 20, "minutes": 60}` |
 | POST | `/api/boost` | `{}` = Voreinstellung (800 W, 20 min); `{"watts": 600, "minutes": 30}`; 0 Minuten = beenden |
-| GET | `/api/home` | Räume, Geräte, Szenen, Verbindungsstatus |
-| POST | `/api/home/device` | `{"id": "ikea:…", "on": true, "brightness": 60}`; auch `color_temp`, `position`, `volume`, `playing`, `locked` (+ `pin`) |
-| POST | `/api/home/action` | `{"id": "comelit:opendoor-0", "action": "open", "pin": "…"}`; auch `stop`, `next`, `favorite`, `clean`, `dock` … |
-| POST | `/api/home/group` | `{"target": "all_lights", "on": false}`; Ziele `all`, `all_plugs`, `room:Küche`, `room:Küche:light` … |
-| POST | `/api/home/scene` | `{"id": "ikea:…"}` oder eigene Szene `{"id": "local:0"}` |
 
 Mit gesetzter `pin` brauchen API-Aufrufe das Sitzungs-Cookie aus `/login`. Ohne PIN nur im eigenen Heimnetz betreiben.
 
 **Tipp – Kurzbefehl in der iPhone-App „Kurzbefehle“:** Aktion „Inhalte von URL abrufen“, URL `http://<ip>:8080/api/boost`,
 Methode POST, Anfrage-Text JSON (leer), bei gesetzter PIN zusätzlich Header `X-PIN` mit der PIN.
-Dann startet „Hey Siri, Boost“ die 800 W. Genauso geht z. B. „Alle Lichter aus“ mit `/api/home/group`.
+Dann startet „Hey Siri, Boost“ die 800 W. Genauso geht z. B. „Alle Lichter aus“ mit `/api/smarthome/group`.
 
 ## Als Dienst starten (Linux / Raspberry Pi)
 
@@ -244,6 +309,45 @@ WantedBy=multi-user.target
 sudo systemctl enable --now solmate-os
 ```
 
+## Als Dienst auf einem Mac (auch zugeklappt)
+
+Ein altes MacBook eignet sich gut als Dauerrechner. Das Skript `tools/macos/install.sh` richtet alles ein:
+Python-Umgebung, Hintergrunddienst (startet beim Hochfahren, auch ohne Anmeldung) und schaltet den Ruhezustand ab,
+damit der Mac **zugeklappt** weiterläuft.
+
+1. **Python 3.11+** von [python.org](https://www.python.org/downloads/macos/) installieren
+   („macOS 64-bit universal2 installer“), falls `python3 --version` eine ältere Version zeigt.
+2. Projekt auf den Mac holen (GitHub → „Code“ → „Download ZIP“, entpacken z. B. nach `~/solmate-os`)
+   und die eigene `config.toml` in diesen Ordner legen.
+3. Im Terminal:
+   ```bash
+   cd ~/solmate-os
+   ./tools/macos/install.sh
+   ```
+   macOS fragt einmal nach dem Mac-Passwort. Am Ende steht die Adresse fürs iPad, z. B. `http://MacBook.local:8080/haus`.
+4. Passwörter und Schlüssel (SolMate, EcoFlow, Shelly) in `~/.config/solmate-os/env` eintragen
+   (die Datei ist nur für Sie lesbar), dann `sudo launchctl kickstart -k system/de.solmate-os`.
+5. Mac zuklappen, am Netzteil lassen, fertig.
+
+| Aufgabe | Befehl |
+|---|---|
+| Protokoll ansehen | `tail -f ~/Library/Logs/solmate-os.log` |
+| Neu starten (z. B. nach Änderung der `config.toml`) | `sudo launchctl kickstart -k system/de.solmate-os` |
+| Aktualisieren | neue Version entpacken, `./tools/macos/install.sh` erneut ausführen |
+| Entfernen (Ruhezustand wieder normal) | `./tools/macos/install.sh --uninstall` |
+
+Hinweise:
+- Ist die macOS-Firewall an, gibt das Skript Python für eingehende Verbindungen frei (sonst erreichen iPad/iPhone
+  den Mac nicht – die Rückfrage von macOS sieht bei zugeklapptem Mac niemand).
+- **Von unterwegs:** [Tailscale](https://tailscale.com) auf Mac und iPhone/iPad installieren, mit demselben Konto
+  anmelden, beim Mac in der Verwaltung „Disable key expiry“ wählen. Dann `http://<mac-name>:8080/haus` öffnen.
+- Den Mac im WLAN lassen oder per Netzwerkkabel anschließen; im Router am besten eine feste IP vergeben.
+- Zugeklappt auf eine harte, freie Fläche legen (nicht aufs Sofa), damit die Wärme abziehen kann.
+- Alte Akkus können bei Dauerbetrieb am Netzteil anschwellen: Wölbt sich das Gehäuse oder schließt der Deckel nicht mehr
+  bündig, den Mac nicht weiter verwenden. Tools wie „AlDente“ begrenzen die Ladung auf z. B. 80 %.
+- Schläft der Mac zugeklappt trotzdem ein (einzelne Modelle/macOS-Versionen), alternativ einen externen Monitor
+  anschließen oder ihn aufgeklappt mit dunklem Bildschirm betreiben.
+
 ## Aufbau
 
 | Datei | Inhalt |
@@ -252,12 +356,17 @@ sudo systemctl enable --now solmate-os
 | `solmate_os/simulator.py` | Simulierter SolMate mit PV-, Batterie- und Wechselrichtermodell |
 | `solmate_os/ecoflow.py` | EcoFlow-API-Client (Signatur, Stream, Smart Meter) und Stream-Simulator |
 | `solmate_os/controller.py` | Regelautomatik und Entscheidungslogik |
+| `solmate_os/home.py` | Hausansicht: fasst alle Quellen zusammen, fragt weitere EcoFlow-Geräte ab |
+| `solmate_os/waste.py` | Abfallkalender (ICS mit Wiederholungen, feste Rhythmen) |
+| `solmate_os/forecast.py` | PV-Prognose über Open-Meteo |
+| `solmate_os/shelly.py` | Shelly-Strommessung über die lokale API (Gen1–Gen4) |
+| `solmate_os/tariff.py` | Stromkosten, Ersparnis, Jahreshochrechnung |
 | `solmate_os/storage.py` | SQLite-Speicher, Verlauf, Energiebilanz |
 | `solmate_os/web.py`, `static/` | REST-API, Web-App, Manifest, Service Worker, Icons |
+| `solmate_os/smarthome/hub.py` | Smart Home: Geräte, Räume, Gruppen, Szenen, PIN-Schutz |
+| `solmate_os/smarthome/dirigera.py`, `aqara.py`, `homeconnect.py`, `comelit.py`, `homekit.py`, `sonos.py`, `ecovacs.py` | die Anbindungen |
+| `solmate_os/smarthome/haus.py`, `demo.py` | Steckdosen der Hausansicht im Smart Home, Demo-Zuhause |
 | `solmate_os/cli.py` | Kommandozeile |
-| `solmate_os/home/hub.py` | Home-Zentrale: Geräte, Räume, Gruppen, Szenen, PIN-Schutz |
-| `solmate_os/home/dirigera.py`, `aqara.py`, `homeconnect.py`, `comelit.py`, `homekit.py`, `sonos.py`, `ecovacs.py` | die Anbindungen |
-| `solmate_os/home/demo.py` | Demo-Zuhause |
 
 ## Entwicklung
 
@@ -268,7 +377,7 @@ pytest
 
 Die Tests prüfen den Client gegen einen nachgebauten EET-Server (Anmeldung, Token, Weiterleitung, Verbindungsabbruch),
 die EcoFlow-Signatur, das Zusammenspiel mit dem Stream (kein Netzbezug, 800-W-Grenze, Boost), die Zeitplan- und
-Schutzlogik, PIN-Sperre und die REST-API. Für die Home-App gibt es nachgebaute Gegenstellen für DIRIGERA, Aqara,
+Schutzlogik, PIN-Sperre und die REST-API. Fürs Smart Home gibt es nachgebaute Gegenstellen für DIRIGERA, Aqara,
 Home Connect, die Comelit-Innenstation und Sonos sowie Tests für Gruppen, Szenen und die PIN beim Entriegeln.
 
 Zum Ausprobieren ohne Geräte: in `config.toml` `[device] mode = "simulator"` und `[ecoflow] mode = "simulator"`.
@@ -282,12 +391,26 @@ Zum Ausprobieren ohne Geräte: in `config.toml` `[device] mode = "simulator"` un
   [ecoflow-public-api](https://github.com/htims1989/ecoflow-public-api) (Stream Ultra X). Bei anderen Stream-Modellen
   mit `ecoflow-dump` prüfen. Die REST-Abfrage liefert laut EcoFlow teils weniger Felder als MQTT.
 - Beim Boost wird Strom, den das Haus gerade nicht braucht, ins Netz eingespeist.
-- Am echten Gerät noch nicht getestet – bitte beim ersten Einsatz die Werte mit der SolMate-App vergleichen.
-- **Home-App:** Alle Anbindungen sind gegen nachgebaute Gegenstellen getestet, aber noch nicht an echten Geräten.
+- PowerStream-Werte: Feldnamen und Einheit (0,1 W) laut EcoFlow-Developer-Doku; bei Abweichungen `watts_scale`
+  in `[[home.devices]]` setzen. Die Prognose ist eine Schätzung aus Wetterdaten, keine Garantie.
+- Kosten ohne EcoFlow Smart Meter: dann wird nur die Ersparnis berechnet, nicht der Netzbezug.
+- **Mindesteinspeisung höchstens 200 W:** Die SolMate-Firmware (1.2.x) lehnt höhere Mindestwerte ab. Nachts – wenn
+  der SolMate nur über die Mindesteinspeisung zum Entladen gebracht werden kann – liefert er deshalb höchstens 200 W;
+  den Rest deckt im Zusammenspiel der Stream. Höhere Werte gehen nur kurzzeitig über den Boost.
+- **Lokale Schnittstelle (Firmware 1.2.6):** liefert `system_power` statt `inject_power` und kein `battery_flow`.
+  Einspeisung = `system_power` (abgeglichen mit der SolMate-App), Akku = Solar − Einspeisung.
+- Am echten SolMate 3 (Firmware 1.2.6, lokal per WLAN) geprüft: Live-Werte (abgeglichen mit der SolMate-App),
+  Einstellungen lesen, **Boost-Einspeisung starten/beenden**. Noch ungetestet: Regelautomatik (Zeitplan, Zusammenspiel
+  mit dem Stream) und Günstig-Laden im scharfen Modus – beim ersten Einsatz mit der SolMate-App vergleichen.
+- Boost-Befehle: `set_boost_injection` und `set_boost_charging` erwarten `{"set_time": s, "wattage": W}`. Die
+  Selbstbeschreibung des Geräts (`get_api_info`) nennt für den Einspeise-Boost fälschlich `set_wattage`.
+- STREAM (EcoFlow-API): Einspeiseleistung lässt sich nicht vorgeben – nur Betriebsmodus (Eigenverbrauch/KI),
+  Einspeisung an/aus und Reserve. Den „benutzerdefinierten Modus“ kann die API nicht wieder einschalten, deshalb
+  verändert SolMate OS den Stream nicht.
+- **Smart Home:** Die Anbindungen sind gegen nachgebaute Gegenstellen getestet, noch nicht an echten Geräten.
   Am unsichersten sind das Comelit-Protokoll (nachgebaut, nicht offiziell; bei Problemen `open_frame = "short"`),
   das Entriegeln des Aqara-Schlosses über die Cloud und die Ecovacs-Cloud (inoffiziell, kann sich ändern).
-- Nicht enthalten: Matter-Geräte, Kamerabilder/Video, Klingel-Benachrichtigungen, Automationen nach Uhrzeit
-  oder Sensor (Szenen werden von Hand oder per Kurzbefehl ausgelöst).
+  Nicht enthalten: Matter-Geräte, Kamerabilder/Video, Klingel-Benachrichtigungen, Automationen nach Uhrzeit oder Sensor.
 
 ## Lizenz
 

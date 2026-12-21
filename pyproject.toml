@@ -1,14 +1,14 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "solmate-os"
 version = "0.1.0"
-description = "Home-App für Smart-Home-Geräte und Steuerung für den EET SolMate 3"
+description = "Steuer- und Überwachungssoftware für den EET SolMate 3 mit Hausansicht und Smart Home"
 readme = "README.md"
 requires-python = ">=3.11"
-license = { text = "MIT" }
+license = "MIT"
 dependencies = ["aiohttp>=3.9"]
 
 [project.optional-dependencies]

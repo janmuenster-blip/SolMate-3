@@ -45,6 +45,9 @@ class SimulatedSolMate:
         self._cloud = 1.0
         self._boost_until: datetime | None = None
         self._boost_w = 0.0
+        self._charge_until: datetime | None = None
+        self._charge_w = 0.0
+        self.charge_calls: list[tuple[int, float]] = []
         self._last = LiveValues(self.now(), 0, 0, 0, self.soc)
 
     # --- Zeit & Physik ----------------------------------------------------------------------------
@@ -76,6 +79,9 @@ class SimulatedSolMate:
         target = min(target, self.inverter_limit_w)
 
         battery = pv - target
+        if self._charge_until is not None and t < self._charge_until and not boost:
+            target = -self._charge_w  # Laden aus dem Netz: Einspeisung negativ
+            battery = pv + self._charge_w
         if battery < 0 and self.soc <= s.min_battery_percent and not boost:
             battery, target = 0.0, pv  # Reserve schützen
         if battery < 0 and self.soc <= 0:
@@ -125,6 +131,11 @@ class SimulatedSolMate:
 
     async def set_min_battery_percent(self, percent: float) -> None:
         self.settings.min_battery_percent = max(0.0, min(float(percent), 100.0))
+
+    async def set_boost_charging(self, seconds: int, watts: float) -> None:
+        self.charge_calls.append((int(seconds), float(watts)))
+        self._charge_until = self.now() + timedelta(seconds=seconds) if seconds > 0 else None
+        self._charge_w = float(watts)
 
     async def set_boost(self, seconds: int, watts: float) -> None:
         if seconds <= 0:

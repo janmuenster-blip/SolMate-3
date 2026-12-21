@@ -79,6 +79,27 @@ household_limit_w = 800      # SolMate + Stream zusammen
 margin_w = 20                # kleiner Puffer gegen Netzeinspeisung
 deadband_w = 25              # kleinere Änderungen werden nicht gesendet
 
+[charging]
+# Günstig-Laden: bei zeitvariablem Tarif ([[home.tariff.prices]]) den SolMate im günstigen Zeitfenster,
+# wenn kaum Solarstrom kommt, so spät wie möglich auf target_percent laden – fertig zum Preiswechsel.
+enabled = false
+dry_run = true               # true = nur ins Protokoll schreiben, was passieren würde (zum Ausprobieren)
+target_percent = 100
+capacity_wh = 1600           # nutzbare Akkukapazität des SolMate
+max_charge_w = 1150          # tatsächlich erreichte Ladeleistung (für die Planung)
+# request_w = 2500           # angeforderte Leistung, falls der SolMate mehr kann als eingeplant
+pv_threshold_w = 50          # ab dieser Solarleistung nicht aus dem Netz laden
+margin_min = 30              # Puffer vor dem Preiswechsel
+
+[follow]
+# Verbrauch ausgleichen: was Stream und PowerStream beim Verbrauch der Steckdosen (Shelly + Smart Plugs)
+# nicht schaffen, speist der SolMate zusätzlich ein (per Boost, laufend nachgeführt). Der Stream lässt sich
+# über die EcoFlow-API nicht stellen – ausgeglichen wird deshalb nur über den SolMate. Schalter in der App.
+enabled = false
+base_load_w = 0              # Verbrauch, den keine Steckdose misst (Router, Licht …), wird mit ausgeglichen
+min_w = 50                   # kleinere Lücken regelt der SolMate selbst
+max_w = 800                  # höchstens so viel speist der SolMate dafür ein
+
 [web]
 host = "0.0.0.0"             # 127.0.0.1 = nur dieser Rechner; 0.0.0.0 = ganzes Heimnetz (fürs iPhone nötig)
 port = 8080
@@ -89,25 +110,155 @@ path = "solmate.sqlite3"
 retention_days = 365
 
 # ==================================================================================================
-# Home-App: Smart-Home-Geräte aller Hersteller (Einrichtung Schritt für Schritt: siehe README)
-# Jede Anbindung ist nur aktiv, wenn ihr Abschnitt existiert. Ohne [home] läuft im Simulator das Demo-Zuhause.
+# Hausansicht fürs iPad: http://<ip>:8080/haus
+# Müllabfuhr, Akkus aller Geräte, PowerStream mit Prognose, Stromtarif und Kosten.
 # ==================================================================================================
 [home]
+title = "Unser Haus"
+interval_s = 60              # wie oft die EcoFlow-Geräte abgefragt werden
+# Welches Gerät die Solarerzeugung misst (wichtig, wenn dieselben Module an PowerStream UND SolMate hängen):
+# auto = PowerStream, falls vorhanden, sonst SolMate | powerstream | solmate | sum (nur bei getrennten Modulen)
+# solar_source = "auto"
+# report_hour = 20            # täglicher WLAN-Bericht zum SolMate (Abbrüche, Offline-Zeit, Signal) ab dieser Stunde
+
+# Weitere EcoFlow-Geräte (gleiche Schlüssel wie unter [ecoflow]). Seriennummern: solmate-os ecoflow-devices
+# Der Stream aus [ecoflow] erscheint automatisch und muss hier nicht noch einmal stehen.
+# Im Simulator werden ohne Einträge ein „Stream AC Pro“ und ein „PowerStream“ simuliert.
+# [[home.devices]]
+# name = "Stream AC Pro"
+# sn = "BK31..."
+# kind = "stream"            # stream | powerstream | smartplug | auto
+#
+# [[home.devices]]
+# name = "PowerStream"
+# sn = "HW51..."
+# kind = "powerstream"
+#
+# [[home.devices]]            # EcoFlow Smart Plug → erscheint bei den Verbrauchern (Leistung, Kosten)
+# name = "Kaffeemaschine"
+# sn = "HW52..."
+# kind = "smartplug"
+# switchable = true          # per Tipp auf die Kachel ein/aus
+
+# --- Shelly: aktueller Stromverbrauch (lokal im Heimnetz, ohne Cloud) ---------------------------
+# role = "grid": Zähler am Zählerkasten (Shelly Pro 3EM, 3EM, EM …) → Netzbezug/Einspeisung,
+#                echter Hausverbrauch und Stromkosten (hat Vorrang vor dem EcoFlow Smart Meter)
+# role = "load": einzelner Verbraucher (Shelly Plug, Plus PM, 1PM …) → eigene Zeile mit Watt und kWh heute
+# Im Simulator werden ohne Einträge eine Waschmaschine und ein Kühlschrank simuliert.
+# shelly_interval_s = 10      # Abfrageintervall in Sekunden
+# [[home.shelly]]
+# name = "Hauptzähler"
+# host = "192.168.1.40"       # IP des Shelly (feste IP im Router vergeben)
+# role = "grid"
+# invert = false              # true, falls Bezug als Einspeisung angezeigt wird (Wandler falsch herum)
+# password_env = "SHELLY_PASSWORD"   # nur falls im Shelly ein Passwort gesetzt ist (Umgebungsvariable)
+#
+# [[home.shelly]]
+# name = "Waschmaschine"
+# host = "192.168.1.41"
+# role = "load"
+# switchable = true          # in der HOME-App per Tipp auf die Kachel schaltbar (nicht für Kühlschränke!)
+
+# --- Müllabfuhr ---------------------------------------------------------------------------------
+# Am einfachsten: den iCal-Link (Abo-Link / .ics-Export) vom Abfallkalender Ihrer Gemeinde eintragen.
+# Mehrere Links sind möglich, z. B. ics_url = ["https://…/rest.ics", "https://…/gelb.ics"]
+[home.waste]
+# ics_url = "https://www.beispiel-abfallkalender.de/export/ical?strasse=…"
+# Stuttgart (Abfallwirtschaft Stuttgart), Straße und Hausnummer anpassen:
+# ics_url = "https://service.stuttgart.de/lhs-services/aws/api/ical?street=Musterstr.&streetnr=1"
+# Der Stuttgarter Kalender reicht nur einige Wochen voraus; er wird alle 6 Stunden neu geladen.
+# ics_file = "abfall.ics"    # alternativ heruntergeladene Datei
+
+# Ohne Kalenderdatei: feste Rhythmen. start = ein bekannter Abfuhrtermin.
+[[home.waste.rules]]
+type = "rest"                # rest | papier | gelb
+start = 2026-11-25
+every_weeks = 2
+
+[[home.waste.rules]]
+type = "gelb"
+start = 2026-11-27
+every_weeks = 2
+moved = { "2026-12-25" = "2026-12-27" }   # Feiertagsverschiebung; "" = fällt aus
+
+[[home.waste.rules]]
+type = "papier"
+start = 2026-12-03
+every_weeks = 4
+
+# Namen, Farben und Stichwörter der Tonnen (für die Zuordnung der Kalendereinträge) anpassbar:
+# [home.waste.types.gelb]
+# name = "Gelbe Tonne"
+# keywords = ["gelb", "wertstoff"]
+# [home.waste.types.bio]     # weitere Tonne hinzufügen
+# name = "Biotonne"
+# color = "#6b8e23"
+# keywords = ["bio"]
+
+# --- PV-Prognose (Open-Meteo, kostenlos) --------------------------------------------------------
+# [home.forecast]
+# latitude = 48.78            # Standort der Module
+# longitude = 9.18
+# max_ac_w = 800              # Wechselrichter-Grenze (PowerStream 600 oder 800)
+# system_factor = 0.85        # Verluste
+# [[home.forecast.planes]]    # je Modulfläche, z. B. PV1 und PV2 am PowerStream
+# name = "Balkon"
+# kwp = 0.86                  # Modulleistung in kWp (2 × 430 Wp = 0.86)
+# tilt = 70                   # Neigung in Grad (0 = flach, 90 = senkrecht)
+# azimuth = 0                 # 0 = Süd, -90 = Ost, 90 = West
+
+# --- Stromtarif (aus der EnBW-App / „Mein EnBW“ übernehmen) ------------------------------------
+[home.tariff]
+provider = "EnBW"
+name = "Komfort"              # Tarifname laut Vertrag
+price_ct_kwh = 0              # Arbeitspreis brutto in ct/kWh, z. B. 36.5
+base_eur_month = 0            # Grundpreis brutto in €/Monat, z. B. 14.90
+deposit_eur_month = 0         # monatlicher Abschlag in €
+# contract_start = 2026-01-01 # Beginn des Abrechnungszeitraums
+# meter_start_kwh = 12345.6   # Zählerstand zu diesem Datum
+# feed_in_ct_kwh = 0          # Einspeisevergütung (Balkonkraftwerk meist 0)
+# app_url = "https://www.enbw.com/mein-enbw"   # Ziel des Buttons „EnBW-App öffnen“
+# billing = "monthly"         # Abrechnung je Kalendermonat (statt Jahresabrechnung mit Abschlag)
+#
+# Zeitvariabler Tarif: Arbeitspreis je Tageszeit (überschreibt price_ct_kwh), z. B.:
+# [[home.tariff.prices]]
+# from = "00:00"
+# to = "06:00"
+# ct_kwh = 32.81
+# [[home.tariff.prices]]
+# from = "06:00"
+# to = "10:00"
+# ct_kwh = 38.79
+# [[home.tariff.prices]]
+# from = "10:00"
+# to = "16:00"
+# ct_kwh = 32.81
+# [[home.tariff.prices]]
+# from = "16:00"
+# to = "24:00"
+# ct_kwh = 38.79
+
+# ==================================================================================================
+# Smart Home (/smarthome): Geräte aller Hersteller – Einrichtung Schritt für Schritt: siehe README
+# Jede Anbindung ist nur aktiv, wenn ihr Abschnitt existiert. Ohne [smarthome] läuft im Simulator das Demo-Zuhause.
+# ==================================================================================================
+[smarthome]
 demo = true                  # Demo-Zuhause zum Ausprobieren – mit echten Geräten auf false setzen
+# haus_plugs = true          # Steckdosen aus [[home.shelly]] / EcoFlow Smart Plugs auch hier zeigen und schalten
 # unlock_pin = "2580"        # PIN fürs Entriegeln und den Türöffner (sonst die PIN aus [web]; besser: HOME_UNLOCK_PIN)
 # room_order = ["Wohnzimmer", "Küche", "Schlafzimmer", "Bad", "Flur", "Büro"]
 
 # Geräte umbenennen, Räumen zuordnen, als Favorit markieren oder ausblenden (IDs: solmate-os home-devices)
-# [home.devices."ikea:1a2b3c4d_1"]
+# [smarthome.devices."ikea:1a2b3c4d_1"]
 # name = "Leselampe"
 # room = "Wohnzimmer"
 # favorite = true
-# [home.devices."aqara:lumi.158d0001"]
+# [smarthome.devices."aqara:lumi.158d0001"]
 # hidden = true
 
 # Eigene Szenen – Schritte laufen nacheinander. Ziele: all, all_lights, all_plugs, all_switches, all_speakers,
 # room:<Raum>, room:<Raum>:light, oder eine Geräte-ID. Außerdem: scene, delay_s, boost (SolMate).
-# [[home.scenes]]
+# [[smarthome.scenes]]
 # name = "Gute Nacht"
 # icon = "🌙"
 # actions = [
@@ -117,17 +268,17 @@ demo = true                  # Demo-Zuhause zum Ausprobieren – mit echten Ger�
 #   { device = "aqara:lumi.lock1", locked = true },
 #   { device = "ikea:abcd_1", on = true, brightness = 10 },
 # ]
-# [[home.scenes]]
+# [[smarthome.scenes]]
 # name = "Waschtag"
 # icon = "🧺"
 # actions = [ { boost = { minutes = 20, watts = 800 } } ]
 
 # --- IKEA DIRIGERA (lokal) ----------------------------------------------------------------------
-# [home.ikea]
+# [smarthome.ikea]
 # host = "192.168.1.20"      # danach einmalig: solmate-os -c config.toml ikea-pair
 
 # --- Aqara Hub M3 (Aqara-Cloud, Open API) -------------------------------------------------------
-# [home.aqara]
+# [smarthome.aqara]
 # region = "ger"             # Europa
 # app_id = "..."             # aus developer.aqara.com
 # key_id = "..."
@@ -135,7 +286,7 @@ demo = true                  # Demo-Zuhause zum Ausprobieren – mit echten Ger�
 # account = "du@example.com" # danach: solmate-os -c config.toml aqara-login
 #
 # Türschloss (U200 Lite). Ressourcen ermitteln: solmate-os -c config.toml aqara-resources <did>
-# [[home.aqara.locks]]
+# [[smarthome.aqara.locks]]
 # did = "aqara.lock.xxxxxxxx"
 # name = "Haustür"
 # state_resource = "13.xx.85"   # Ressource, die zu/offen meldet
@@ -145,29 +296,29 @@ demo = true                  # Demo-Zuhause zum Ausprobieren – mit echten Ger�
 # unlock_scene = "..."          # Aqara-Szene „Tür entriegeln“, falls Aqara das erlaubt
 
 # --- Home Connect (Bosch/Siemens/Neff …) --------------------------------------------------------
-# [home.homeconnect]
+# [smarthome.homeconnect]
 # client_id = "..."          # aus developer.home-connect.com (Device Flow)
 # client_secret = "..."      # besser: HOMECONNECT_CLIENT_SECRET
 # rooms = { "BOSCH-SMV...-68A40E1B2C3D" = "Küche" }   # danach: solmate-os -c config.toml homeconnect-login
 
 # --- Comelit-Gegensprechanlage (lokal, ICONA, Port 64100) --------------------------------------
-# [home.comelit]
+# [smarthome.comelit]
 # host = "192.168.1.30"      # IP der Innenstation (z. B. 6741W)
 # token = "..."              # Benutzer-Token (siehe README), besser: COMELIT_TOKEN
 # room = "Eingang"
 # open_frame = "standard"    # falls die Tür nicht aufgeht: "short" probieren
 
 # --- HomeKit-Geräte (lokal, WLAN/Thread) – pip install ".[homekit]" ------------------------------
-# [home.homekit]
+# [smarthome.homekit]
 # rooms = { "stehlampe" = "Wohnzimmer" }   # Name aus homekit-pair → Raum
 
 # --- Sonos (lokal) ------------------------------------------------------------------------------
-# [home.sonos]
+# [smarthome.sonos]
 # hosts = ["192.168.1.40"]   # leer = automatisch suchen (solmate-os sonos-discover)
 # rooms = { "Living Room" = "Wohnzimmer" }
 
 # --- Ecovacs Deebot (Ecovacs-Cloud) – pip install ".[ecovacs]", Python 3.13 ---------------------
-# [home.ecovacs]
+# [smarthome.ecovacs]
 # account = "du@example.com"
 # password = "..."           # besser: ECOVACS_PASSWORD
 # country = "DE"

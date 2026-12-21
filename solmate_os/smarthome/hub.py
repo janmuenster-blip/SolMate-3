@@ -9,7 +9,7 @@ from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
 from typing import Any
 
-from .config import HomeConfig
+from .config import SmartHomeConfig
 from .model import (
     CLEAN, BLIND, BRIGHTNESS, COLOR_TEMP, DOOR, LIGHT, LOCK, LOCKING, ON_OFF, OPEN, PLAYBACK, PLUG, POSITION, POWER, PROGRAM,
     SPEAKER, SWITCH, VOLUME, SWITCHABLE, Device, Integration, IntegrationError, Scene, clamp,
@@ -34,7 +34,7 @@ class PinRequired(Exception):
 class HomeHub:
     def __init__(
         self,
-        cfg: HomeConfig,
+        cfg: SmartHomeConfig,
         integrations: list[Integration],
         *,
         unlock_pin: str | None = None,

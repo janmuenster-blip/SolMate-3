@@ -7,17 +7,21 @@ import asyncio
 import getpass
 import json
 import logging
+import os
 import signal
 from pathlib import Path
 
+import aiohttp
 from aiohttp import web
 
 from .backend import SolMateBackend
-from .client import SolMateClient, TokenStore
-from .config import Config
+from .client import SolMateClient, SolMateError, TokenStore
+from .config import Config, HomeDevice, load_env_file
 from .controller import Controller
 from .ecoflow import EcoFlowClient, SimulatedStream
-from .home import build_hub
+from .home import HomeService, parse_device
+from .smarthome import build_hub
+from .smarthome.haus import HausPlugs
 from .simulator import SimulatedSolMate
 from .storage import Storage
 from .web import create_app
@@ -67,19 +71,29 @@ def make_ecoflow_client(cfg: Config) -> EcoFlowClient:
 async def run_service(cfg: Config) -> None:
     backend = make_backend(cfg)
     storage = Storage(cfg.db_path)
-    await backend.start()
+    try:
+        await backend.start()
+    except Exception as exc:
+        # SolMate nicht erreichbar (offline, Kabel/WLAN weg): Dienst trotzdem starten. Die Regelung
+        # versucht es mit wachsendem Abstand erneut; Hausansicht (Müll, Steckdosen, Tarif …) läuft weiter.
+        logging.warning("SolMate beim Start nicht erreichbar, neuer Versuch läuft im Hintergrund: %s", exc)
+        storage.add_event("warn", f"SolMate beim Start nicht erreichbar: {exc}")
     stream = make_stream(cfg, backend)
     if stream is not None:
         await stream.start()
     ctl = Controller(cfg, backend, storage, stream=stream)
     await ctl.start()
-    home = build_hub(cfg.home, cfg.token_path, unlock_pin=cfg.pin, on_event=ctl.event, boost=ctl.start_boost)
-    if home is not None:
-        await home.start()
-    runner = web.AppRunner(create_app(ctl, home))
+    home = HomeService(cfg, storage, ctl)
+    await home.start()
+    hub = build_hub(cfg.smarthome, cfg.token_path, unlock_pin=cfg.pin, on_event=ctl.event, boost=ctl.start_boost,
+                    extra=[HausPlugs(home)] if cfg.smarthome.haus_plugs else None)
+    if hub is not None:
+        await hub.start()
+    runner = web.AppRunner(create_app(ctl, home, hub))
     await runner.setup()
     await web.TCPSite(runner, cfg.host, cfg.port).start()
-    logging.info("Weboberfläche: http://%s:%s", cfg.host, cfg.port)
+    logging.info("Weboberfläche: http://%s:%s  ·  Hausansicht fürs iPad: http://%s:%s/haus  ·  Smart Home: http://%s:%s/smarthome",
+                 cfg.host, cfg.port, cfg.host, cfg.port, cfg.host, cfg.port)
 
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
@@ -91,8 +105,9 @@ async def run_service(cfg: Config) -> None:
     await stop.wait()
     logging.info("Beende …")
     await runner.cleanup()
-    if home is not None:
-        await home.stop()
+    if hub is not None:
+        await hub.stop()
+    await home.stop()
     await ctl.stop()
     await backend.stop()
     if stream is not None:
@@ -100,13 +115,34 @@ async def run_service(cfg: Config) -> None:
     storage.close()
 
 
-async def ecoflow_tool(cfg: Config, action: str) -> None:
+async def ecoflow_tool(cfg: Config, action: str, sn: str | None = None) -> None:
     client = make_ecoflow_client(cfg)
     await client.start()
     try:
         if action == "ecoflow-devices":
             for dev in await client.device_list():
                 print(f"{dev.get('sn')}  {dev.get('productName', '')}  {dev.get('deviceName', '')}  online={dev.get('online')}")
+            print("\nWeitere Stream-Einheiten und PowerStream für die Hausansicht unter [[home.devices]] eintragen.")
+        elif action == "ecoflow-history":
+            from datetime import datetime
+
+            from .ecoflow_history import today
+            target = sn or next((d.sn for d in cfg.home.devices if d.kind == "stream"), cfg.ecoflow_stream_sn)
+            if not target:
+                raise SystemExit("Keine Stream-Seriennummer: ecoflow-history <SN> angeben.")
+            main_sn = await client.main_sn(target)
+            print(f"Hauptgerät: {main_sn}")
+            data = await today(client, main_sn, datetime.now().astimezone())
+            for key, value in data.items():
+                if key != "errors":
+                    print(f"  {key:18} {value}")
+            for key, err in data["errors"].items():
+                print(f"  Fehler {key}: {err}")
+        elif sn:  # beliebiges Gerät, z. B. PowerStream
+            raw = await client.quota_all(sn)
+            print(json.dumps(raw, indent=2, ensure_ascii=False))
+            dev = next((d for d in cfg.home.devices if d.sn == sn), HomeDevice(sn))
+            print("\nErkannt:", json.dumps(parse_device(dev, raw), indent=2, ensure_ascii=False))
         else:
             if not cfg.ecoflow_stream_sn:
                 raise SystemExit("stream_sn fehlt in der config.toml")
@@ -120,8 +156,8 @@ async def ecoflow_tool(cfg: Config, action: str) -> None:
 
 async def one_shot(cfg: Config, action: str, args: argparse.Namespace) -> None:
     backend = make_backend(cfg)
-    await backend.start()
     try:
+        await backend.start()
         if action == "status":
             live = await backend.get_live_values()
             settings = await backend.get_injection_settings()
@@ -141,17 +177,40 @@ async def one_shot(cfg: Config, action: str, args: argparse.Namespace) -> None:
         await backend.stop()
 
 
+def explain(exc: BaseException, cfg: Config) -> str:
+    """Kurze, verständliche Fehlermeldung statt eines Python-Tracebacks."""
+    text = str(exc)
+    if "SolmateNotConnected" in text:
+        return (
+            f"Der EET-Server erreicht den SolMate {cfg.serial} gerade nicht (SolmateNotConnected).\n"
+            "Der SolMate hat vermutlich keine Internetverbindung: WLAN-Empfang prüfen, Gerät neu starten,\n"
+            "oder im Heimnetz direkt verbinden ([device] mode = \"local\")."
+        )
+    if isinstance(exc, aiohttp.ClientConnectorDNSError) or "nodename nor servname" in text:
+        host = getattr(getattr(exc, "_conn_key", None), "host", None) or "der Name"
+        return (
+            f"{host} wurde im Netz nicht gefunden.\n"
+            "Ist der SolMate im selben Netz? Dann seine IP-Adresse eintragen: "
+            "[device] uri = \"ws://<IP>:9124/\""
+        )
+    if isinstance(exc, (aiohttp.ClientConnectorError, ConnectionError, OSError, asyncio.TimeoutError)):
+        return f"Keine Verbindung: {text or type(exc).__name__}"
+    if isinstance(exc, SolMateError):
+        return f"SolMate meldet: {text}"
+    return f"{type(exc).__name__}: {text}"
+
+
 async def home_tool(cfg: Config, args: argparse.Namespace) -> None:
     """Einrichtung der Smart-Home-Anbindungen (Koppeln, Anmelden, Geräte auflisten)."""
-    from .home import Secrets, make_integrations
-    from .home.model import IntegrationError
+    from .smarthome import Secrets, make_integrations
+    from .smarthome.model import IntegrationError
 
     secrets = Secrets(cfg.token_path)
-    h = cfg.home
+    h = cfg.smarthome
     cmd = args.cmd
     try:
         if cmd == "ikea-pair":
-            from .home import dirigera
+            from .smarthome import dirigera
 
             host = args.host or (h.ikea or {}).get("host")
             if not host:
@@ -164,10 +223,10 @@ async def home_tool(cfg: Config, args: argparse.Namespace) -> None:
             secrets.save(f"ikea:{host}", {"token": token})
             print(f"Gekoppelt. Token gespeichert in {cfg.token_path}")
         elif cmd in ("aqara-login", "aqara-resources"):
-            from .home.aqara import AqaraCloud
+            from .smarthome.aqara import AqaraCloud
 
             if h.aqara is None:
-                raise SystemExit("Abschnitt [home.aqara] fehlt in der config.toml")
+                raise SystemExit("Abschnitt [smarthome.aqara] fehlt in der config.toml")
             aq = AqaraCloud(h.aqara, *secrets.loader("aqara"))
             await aq.start()
             try:
@@ -189,10 +248,10 @@ async def home_tool(cfg: Config, args: argparse.Namespace) -> None:
             finally:
                 await aq.stop()
         elif cmd == "homeconnect-login":
-            from .home.homeconnect import device_login
+            from .smarthome.homeconnect import device_login
 
             if h.homeconnect is None:
-                raise SystemExit("Abschnitt [home.homeconnect] fehlt in der config.toml")
+                raise SystemExit("Abschnitt [smarthome.homeconnect] fehlt in der config.toml")
 
             def show(url: str, code: str) -> None:
                 print(f"Bitte im Browser öffnen: {url}\nCode (falls gefragt): {code}\nWarte auf Freigabe …")
@@ -201,7 +260,7 @@ async def home_tool(cfg: Config, args: argparse.Namespace) -> None:
             secrets.save("homeconnect", tokens)
             print("Angemeldet.")
         elif cmd in ("homekit-discover", "homekit-pair"):
-            from .home import homekit
+            from .smarthome import homekit
 
             path = Path((h.homekit or {}).get("pairing_file") or cfg.token_path.with_name("homekit.json")).expanduser()
             if cmd == "homekit-discover":
@@ -212,14 +271,14 @@ async def home_tool(cfg: Config, args: argparse.Namespace) -> None:
                 await homekit.pair(path, args.device, args.code, args.alias)
                 print(f"„{args.alias}“ gekoppelt.")
         elif cmd == "comelit-doors":
-            from .home.comelit import ComelitIntercom
+            from .smarthome.comelit import ComelitIntercom
 
             if h.comelit is None:
-                raise SystemExit("Abschnitt [home.comelit] fehlt in der config.toml")
+                raise SystemExit("Abschnitt [smarthome.comelit] fehlt in der config.toml")
             for d in await ComelitIntercom(h.comelit).devices():
                 print(f"  {d.id:30} {d.name}  ({d.state.get('door_type')})")
         elif cmd == "sonos-discover":
-            from .home.sonos import ssdp_discover
+            from .smarthome.sonos import ssdp_discover
 
             hosts = await ssdp_discover()
             print("Gefundene Sonos-Lautsprecher:", ", ".join(hosts) or "keine")
@@ -243,12 +302,12 @@ async def home_tool(cfg: Config, args: argparse.Namespace) -> None:
         raise SystemExit(f"Fehler: {err}") from err
 
 
-HOME_COMMANDS = {"ikea-pair", "aqara-login", "aqara-resources", "homeconnect-login", "homekit-discover", "homekit-pair",
+SMARTHOME_COMMANDS = {"ikea-pair", "aqara-login", "aqara-resources", "homeconnect-login", "homekit-discover", "homekit-pair",
                  "comelit-doors", "sonos-discover", "home-devices"}
 
 
 def main(argv: list[str] | None = None) -> None:
-    p = argparse.ArgumentParser(prog="solmate-os", description="Home-App und Steuerung für den EET SolMate 3")
+    p = argparse.ArgumentParser(prog="solmate-os", description="Steuerung für den EET SolMate 3, Hausansicht und Smart Home")
     p.add_argument("-c", "--config", type=Path, help="Pfad zur config.toml")
     p.add_argument("-v", "--verbose", action="store_true")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -262,7 +321,10 @@ def main(argv: list[str] | None = None) -> None:
     b.add_argument("minutes", type=float)
     b.add_argument("watts", type=float)
     sub.add_parser("ecoflow-devices", help="Geräte im EcoFlow-Konto auflisten (Seriennummern)")
-    sub.add_parser("ecoflow-dump", help="Rohdaten des Stream anzeigen (zur Fehlersuche)")
+    hd = sub.add_parser("ecoflow-history", help="Tageswerte des STREAM-Systems laut EcoFlow (Solar, Verbrauch, Netz …)")
+    hd.add_argument("sn", nargs="?", help="Seriennummer eines Stream-Geräts (Standard: aus [[home.devices]])")
+    d = sub.add_parser("ecoflow-dump", help="Rohdaten des Stream oder eines anderen Geräts anzeigen (zur Fehlersuche)")
+    d.add_argument("sn", nargs="?", help="Seriennummer, z. B. des PowerStream (Standard: stream_sn)")
     hp = sub.add_parser("ikea-pair", help="IKEA DIRIGERA koppeln")
     hp.add_argument("--host", help="IP-Adresse des DIRIGERA")
     a = sub.add_parser("aqara-login", help="Beim Aqara-Konto anmelden (Code per E-Mail/SMS)")
@@ -284,12 +346,13 @@ def main(argv: list[str] | None = None) -> None:
         level=logging.DEBUG if args.verbose else logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
+    load_env_file()
     cfg = Config.load(args.config)
-    if args.cmd in HOME_COMMANDS:
+    if args.cmd in SMARTHOME_COMMANDS:
         asyncio.run(home_tool(cfg, args))
         return
     if args.cmd.startswith("ecoflow-"):
-        asyncio.run(ecoflow_tool(cfg, args.cmd))
+        asyncio.run(ecoflow_tool(cfg, args.cmd, getattr(args, "sn", None)))
         return
     if cfg.mode != "simulator" and not cfg.password and not TokenStore(cfg.token_path).get(
         f"{cfg.mode}:{cfg.serial}"
@@ -298,8 +361,13 @@ def main(argv: list[str] | None = None) -> None:
 
     if args.cmd == "run":
         asyncio.run(run_service(cfg))
-    else:
+        return
+    try:
         asyncio.run(one_shot(cfg, args.cmd, args))
+    except (SolMateError, aiohttp.ClientError, OSError, asyncio.TimeoutError) as exc:
+        if args.verbose:
+            raise
+        raise SystemExit(f"Fehler: {explain(exc, cfg)}\n(Details mit: solmate-os -v …)")
 
 
 if __name__ == "__main__":

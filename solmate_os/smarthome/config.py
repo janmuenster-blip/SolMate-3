@@ -1,4 +1,4 @@
-"""Konfiguration der Home-App (Abschnitt ``[home]`` in der config.toml)."""
+"""Konfiguration der Home-App (Abschnitt ``[smarthome]`` in der config.toml)."""
 
 from __future__ import annotations
 
@@ -24,10 +24,11 @@ class LocalScene:
 
 
 @dataclass
-class HomeConfig:
+class SmartHomeConfig:
     enabled: bool = True
     demo: bool = False
     unlock_pin: str | None = None          # PIN für Entriegeln / Türöffner
+    haus_plugs: bool = True                # Steckdosen der Hausansicht (Shelly/EcoFlow) mit anzeigen
     room_order: list[str] = field(default_factory=list)
     devices: dict[str, DeviceOverride] = field(default_factory=dict)
     scenes: list[LocalScene] = field(default_factory=list)
@@ -41,12 +42,13 @@ class HomeConfig:
     ecovacs: dict[str, Any] | None = None
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any] | None, *, default_demo: bool = False) -> "HomeConfig":
+    def from_dict(cls, data: dict[str, Any] | None, *, default_demo: bool = False) -> "SmartHomeConfig":
         if data is None:
             return cls(demo=default_demo)
         cfg = cls()
         cfg.enabled = bool(data.get("enabled", True))
         cfg.demo = bool(data.get("demo", False))
+        cfg.haus_plugs = bool(data.get("haus_plugs", True))
         pin = os.environ.get("HOME_UNLOCK_PIN") or data.get("unlock_pin")
         cfg.unlock_pin = str(pin) if pin else None
         cfg.room_order = [str(r) for r in data.get("room_order", [])]
@@ -65,7 +67,7 @@ class HomeConfig:
 
         def section(name: str) -> dict[str, Any] | None:
             sec = data.get(name)
-            if not sec or not sec.get("enabled", True):
+            if not isinstance(sec, dict) or not sec.get("enabled", True):
                 return None
             return dict(sec)
 

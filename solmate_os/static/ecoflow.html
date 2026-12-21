@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="EcoFlow">
+<meta name="theme-color" content="#eef1f5" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0f1217" media="(prefers-color-scheme: dark)">
+<link rel="apple-touch-icon" href="/icon-180.png">
+<link rel="icon" type="image/png" href="/icon-192.png">
+<title>EcoFlow</title>
+<style>
+  :root {
+    --bg: #eef1f5; --card: #ffffff; --text: #1b2130; --muted: #6a7386; --line: #e1e5ec; --soft: #f4f6f9;
+    --pv: #d99a00; --out: #2f7de1; --good: #1f9d63; --warn: #e08a00; --bad: #d64545; --accent: #2f7de1; --fc: #d99a00;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f1217; --card: #191e26; --text: #e8ebf1; --muted: #98a1b3; --line: #2a313d; --soft: #20262f;
+      --pv: #f2b632; --out: #5b9cf0; --good: #3cc488; --warn: #ffa53a; --bad: #ef6b6b; --accent: #5b9cf0; --fc: #f2b632;
+    }
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html { -webkit-text-size-adjust: 100%; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 15px/1.4 -apple-system, system-ui, "Segoe UI", Roboto, sans-serif;
+         padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+  .wrap { max-width: 1366px; margin: 0 auto; padding: 10px 16px 18px; }
+  header { display: flex; align-items: center; gap: 14px; margin-bottom: 10px; }
+  header h1 { font-size: 24px; margin: 0; font-weight: 750; letter-spacing: -.01em; }
+  header .sub { color: var(--muted); font-size: 13.5px; }
+  .nav { color: var(--accent); text-decoration: none; font-weight: 650; font-size: 15px; min-height: 44px;
+         display: inline-flex; align-items: center; padding: 0 14px; border-radius: 12px; background: var(--card);
+         border: 1px solid var(--line); }
+  .pill { margin-left: auto; padding: 6px 12px; border-radius: 99px; font-size: 13px; font-weight: 600; background: var(--line); }
+  .pill.ok { background: color-mix(in srgb, var(--good) 16%, var(--card)); color: var(--good); }
+  .pill.bad { background: color-mix(in srgb, var(--bad) 16%, var(--card)); color: var(--bad); }
+  .grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 10px; }
+  .grid > * { min-width: 0; }
+  .c-stream { grid-column: span 5; } .c-ps { grid-column: span 7; }
+  .c-today { grid-column: span 12; } .c-plugs { grid-column: span 12; }
+  @media (max-width: 900px) { .grid > * { grid-column: span 12 !important; } }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 12px 14px; }
+  .card h2 { font-size: 12.5px; margin: 0 0 10px; color: var(--muted); font-weight: 650; text-transform: uppercase;
+             letter-spacing: .05em; display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  .card h2 small { text-transform: none; letter-spacing: 0; font-weight: 500; font-size: 12.5px; }
+  .muted { color: var(--muted); font-size: 13px; }
+  .num { font-variant-numeric: tabular-nums; }
+  .unit { font-size: max(11px, .55em); color: var(--muted); font-weight: 500; margin-left: 2px; }
+  .dev { display: grid; grid-template-columns: auto 1fr; gap: 14px; align-items: center; padding: 12px; border-radius: 14px;
+         background: var(--soft); }
+  .dev + .dev { margin-top: 8px; }
+  .dev .name { font-weight: 700; margin-bottom: 4px; }
+  .ring { position: relative; width: 96px; height: 96px; }
+  .ring svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+  .ring .pct { position: absolute; inset: 0; display: grid; place-items: center; font-size: 24px; font-weight: 750; }
+  .vals { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; }
+  .kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+  .kpi .l { font-size: 12.5px; color: var(--muted); }
+  .kpi .v { font-size: 22px; font-weight: 700; line-height: 1.15; }
+  .kpi .s { font-size: 12px; color: var(--muted); }
+  .kpi.big .v { font-size: 30px; color: var(--pv); }
+  canvas { width: 100%; height: 150px; display: block; margin-top: 8px; }
+  .legend { display: flex; gap: 14px; font-size: 12px; color: var(--muted); margin-top: 4px; }
+  .legend i { display: inline-block; width: 12px; height: 3px; border-radius: 2px; margin-right: 5px; vertical-align: middle; }
+  .err { color: var(--bad); font-size: 12.5px; margin-top: 6px; }
+  .loads { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+  .load { background: var(--soft); border-radius: 12px; padding: 8px 12px; min-height: 56px; min-width: 0; }
+  .load .n { font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .load b { font-size: 18px; font-variant-numeric: tabular-nums; }
+  .load span { font-size: 12.5px; color: var(--muted); }
+  .load.on { background: color-mix(in srgb, var(--warn) 18%, var(--card)); }
+  .load.off { color: var(--muted); }
+  .load.dark { opacity: .55; }
+  .load.sw { cursor: pointer; }
+  .load.sw:active { transform: scale(.97); }
+  #toast { position: fixed; bottom: calc(18px + env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%);
+           background: var(--text); color: var(--bg); padding: 10px 16px; border-radius: 10px; opacity: 0;
+           transition: opacity .3s; pointer-events: none; max-width: 90vw; text-align: center; }
+  @media (max-width: 600px) {
+    .wrap { padding: 8px 12px calc(16px + env(safe-area-inset-bottom)); }
+    header { flex-wrap: wrap; }
+    header h1 { font-size: 21px; }
+    .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .loads { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <a class="nav" href="/haus">‹ HOME</a>
+    <div>
+      <h1>EcoFlow</h1>
+      <div class="sub">Stream · PowerStream · Smart Plugs</div>
+    </div>
+    <span class="pill" id="status">verbinde …</span>
+  </header>
+
+  <div class="grid">
+    <section class="card c-stream">
+      <h2>Stream</h2>
+      <div id="streams"><div class="muted">Lade …</div></div>
+    </section>
+
+    <section class="card c-ps" id="pscard">
+      <h2>PowerStream <small id="psinfo"></small></h2>
+      <div class="kpis">
+        <div class="kpi big"><div class="l">Erzeugung jetzt</div><div class="v num" id="pv">–</div><div class="s" id="pvsplit"></div></div>
+        <div class="kpi"><div class="l">Ins Haus</div><div class="v num" id="out">–</div></div>
+        <div class="kpi"><div class="l">Heute</div><div class="v num" id="today">–</div><div class="s" id="todayfc"></div></div>
+        <div class="kpi"><div class="l">Morgen (Prognose)</div><div class="v num" id="tomorrow">–</div></div>
+      </div>
+      <canvas id="chart"></canvas>
+      <div class="legend"><span><i style="background:var(--fc);opacity:.6"></i>Prognose</span><span><i style="background:var(--out)"></i>Tatsächlich</span></div>
+      <div class="err" id="pserr" hidden></div>
+    </section>
+
+    <section class="card c-today" id="todaycard" hidden>
+      <h2>Heute laut EcoFlow <small id="todayage"></small></h2>
+      <div class="kpis" id="ecotoday"></div>
+    </section>
+
+    <section class="card c-plugs">
+      <h2>Smart Plugs <small id="plugsum"></small></h2>
+      <div class="loads" id="loads"><div class="muted">Lade …</div></div>
+    </section>
+  </div>
+</div>
+<div id="toast"></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const fmt = (v, d = 0) => (v === null || v === undefined || isNaN(v)) ? "–" : Number(v).toLocaleString("de-DE", { minimumFractionDigits: d, maximumFractionDigits: d });
+const eur = (v) => v == null ? "–" : `${fmt(v, 2)} €`;
+const W = (v) => v == null ? "–" : `${fmt(v)}<span class="unit">W</span>`;
+const kwh = (v, d = 2) => v == null ? "–" : `${fmt(v, d)}<span class="unit">kWh</span>`;
+const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const esc = (t) => { const d = document.createElement("div"); d.textContent = t == null ? "" : t; return d.innerHTML; };
+let data = null;
+
+function toast(msg) { const t = $("toast"); t.textContent = msg; t.style.opacity = 1; clearTimeout(toast.h); toast.h = setTimeout(() => t.style.opacity = 0, 2600); }
+async function api(path, body) {
+  const res = await fetch(path, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : { cache: "no-store" });
+  if (res.status === 401) { location.href = "/login"; throw new Error("PIN erforderlich"); }
+  if (!res.ok) throw new Error(await res.text());
+  return res.json();
+}
+function ring(p) {
+  const r = 40, c = 2 * Math.PI * r, v = p == null ? 0 : Math.max(0, Math.min(100, p));
+  const color = p == null ? "var(--muted)" : p < 20 ? "var(--bad)" : p < 40 ? "var(--warn)" : "var(--good)";
+  return `<div class="ring"><svg viewBox="0 0 96 96"><circle cx="48" cy="48" r="${r}" fill="none" stroke="var(--line)" stroke-width="10"/>
+    <circle cx="48" cy="48" r="${r}" fill="none" stroke="${color}" stroke-width="10" stroke-linecap="round" stroke-dasharray="${c * v / 100} ${c}"/></svg>
+    <div class="pct num"><span>${p == null ? "–" : fmt(p) + "<span class='unit'>%</span>"}</span></div></div>`;
+}
+
+function renderStreams(devs) {
+  const list = devs.filter(d => d.kind === "stream");
+  $("streams").innerHTML = list.length ? list.map(d => {
+    const bat = d.battery_w > 5 ? "Akku lädt" : d.battery_w < -5 ? "Akku entlädt" : "Akku";
+    return `<div class="dev" title="${esc(d.error || "")}">${ring(d.soc_percent)}<div>
+      <div class="name">${esc(d.name)}${d.online ? "" : ` <span class="muted">· offline</span>`}</div>
+      <div class="vals">
+        <div class="kpi"><div class="l">Abgabe</div><div class="v num">${W(d.out_w)}</div></div>
+        <div class="kpi"><div class="l">${bat}</div><div class="v num">${W(d.battery_w == null ? null : Math.abs(d.battery_w))}</div></div>
+        <div class="kpi"><div class="l">Solar</div><div class="v num">${W(d.pv_w)}</div></div>
+        <div class="kpi"><div class="l">Abgabe heute</div><div class="v num">${kwh(d.today_out_kwh)}</div></div>
+      </div></div></div>`;
+  }).join("") : `<div class="muted">Kein Stream eingerichtet.</div>`;
+}
+
+function renderPowerStream(d) {
+  const ps = d.ecoflow_devices.find(x => x.kind === "powerstream"), fc = d.solar.forecast;
+  $("pscard").hidden = !ps;
+  if (!ps) return;
+  $("pv").innerHTML = W(ps.pv_w);
+  $("pvsplit").textContent = ps.pv1_w != null ? `PV1 ${fmt(ps.pv1_w)} W · PV2 ${fmt(ps.pv2_w)} W` : "";
+  $("out").innerHTML = W(ps.out_w);
+  $("today").innerHTML = kwh(ps.today_pv_kwh);
+  $("todayfc").textContent = fc ? `Prognose ${fmt(fc.today_kwh, 2)} kWh` : "";
+  $("tomorrow").innerHTML = fc ? kwh(fc.tomorrow_kwh) : "–";
+  $("psinfo").textContent = ps.online ? "" : "offline";
+  $("pserr").hidden = !ps.error; $("pserr").textContent = ps.error || "";
+  drawChart(fc ? fc.points : [], d.solar.source === "powerstream" ? d.solar.actual : [], d.device_time);
+}
+
+function drawChart(points, actual, deviceTime) {
+  const c = $("chart"), dpr = window.devicePixelRatio || 1, w = c.clientWidth, h = c.clientHeight;
+  c.width = w * dpr; c.height = h * dpr;
+  const g = c.getContext("2d"); g.scale(dpr, dpr); g.clearRect(0, 0, w, h);
+  const now = deviceTime ? new Date(deviceTime) : new Date();
+  const t0 = new Date(now); t0.setHours(6, 0, 0, 0); const t1 = new Date(now); t1.setHours(20, 0, 0, 0);
+  const pts = points.map(p => ({ t: new Date(p.ts), w: p.w })).filter(p => p.t >= t0 && p.t <= t1);
+  const act = actual.map(p => ({ t: new Date(p.ts), w: p.w }));
+  const pad = { l: 36, r: 6, t: 6, b: 18 }, pw = w - pad.l - pad.r, ph = h - pad.t - pad.b;
+  const maxW = Math.max(100, ...pts.map(p => p.w), ...act.map(p => p.w)) * 1.1;
+  const x = (t) => pad.l + (t - t0) / (t1 - t0) * pw, y = (v) => pad.t + ph - v / maxW * ph;
+  g.font = "11px -apple-system, system-ui"; g.fillStyle = css("--muted"); g.strokeStyle = css("--line"); g.lineWidth = 1;
+  for (let i = 0; i <= 2; i++) { const yy = pad.t + ph * i / 2; g.beginPath(); g.moveTo(pad.l, yy); g.lineTo(pad.l + pw, yy); g.stroke();
+    g.textAlign = "right"; g.fillText(Math.round(maxW * (1 - i / 2)), pad.l - 4, yy + 4); }
+  g.textAlign = "center";
+  for (const hh of [8, 12, 16]) { const t = new Date(t0); t.setHours(hh); g.fillText(`${hh}:00`, x(t), h - 4); }
+  if (pts.length > 1) {
+    g.beginPath(); pts.forEach((p, i) => i ? g.lineTo(x(p.t), y(p.w)) : g.moveTo(x(p.t), y(p.w)));
+    g.strokeStyle = css("--fc"); g.globalAlpha = .7; g.lineWidth = 2; g.stroke();
+    g.lineTo(x(pts[pts.length - 1].t), y(0)); g.lineTo(x(pts[0].t), y(0)); g.closePath(); g.globalAlpha = .15; g.fillStyle = css("--fc"); g.fill(); g.globalAlpha = 1;
+  }
+  if (act.length > 1) { g.beginPath(); act.forEach((p, i) => i ? g.lineTo(x(p.t), y(p.w)) : g.moveTo(x(p.t), y(p.w))); g.strokeStyle = css("--out"); g.lineWidth = 2; g.stroke(); }
+  if (now >= t0 && now <= t1) { g.setLineDash([3, 3]); g.strokeStyle = css("--muted"); g.beginPath(); g.moveTo(x(now), pad.t); g.lineTo(x(now), pad.t + ph); g.stroke(); g.setLineDash([]); }
+}
+
+function renderToday(e) {
+  $("todaycard").hidden = !e;
+  if (!e) return;
+  const items = [];
+  if (e.load_wh != null) items.push(["Verbrauch", kwh(e.load_wh / 1000, 1)]);
+  if (e.independence_pct != null) items.push(["Autarkie", `${fmt(e.independence_pct)}<span class="unit">%</span>`]);
+  if (e.saving != null) items.push(["Ersparnis", `${fmt(e.saving, 2)}<span class="unit">€</span>`]);
+  if (e.co2_g != null) items.push(["CO₂ vermieden", e.co2_g >= 1000 ? `${fmt(e.co2_g / 1000, 1)}<span class="unit">kg</span>` : `${fmt(e.co2_g)}<span class="unit">g</span>`]);
+  $("ecotoday").innerHTML = items.length ? items.map(([l, v]) => `<div class="kpi"><div class="l">${l}</div><div class="v num">${v}</div></div>`).join("")
+    : `<div class="muted">EcoFlow liefert für heute noch keine Werte.</div>`;
+  $("todayage").textContent = e.updated ? `Stand ${new Date(e.updated).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}` : "";
+}
+
+function renderPlugs(cons) {
+  const list = cons.filter(c => c.source === "ecoflow");
+  const total = list.reduce((a, c) => a + (c.online && c.switch_on !== false ? (c.power_w || 0) : 0), 0);
+  $("plugsum").textContent = list.length ? `zusammen ${fmt(total)} W · heute ${eur(list.reduce((a, c) => a + (c.today_eur || 0), 0))}` : "";
+  $("loads").innerHTML = list.length ? list.map(c => {
+    const off = c.switch_on === false;
+    const cls = !c.online ? "off" : off ? "dark" : c.power_w > 50 ? "on" : "";
+    const sw = c.switchable && c.online ? ` sw" data-plug="${esc(c.name)}" data-on="${off ? "0" : "1"}` : "";
+    const val = !c.online ? `<span>offline</span>` : off ? `<span>⏻ aus</span>`
+      : `<b>${c.power_w >= 1000 ? fmt(c.power_w / 1000, 1) + " kW" : fmt(c.power_w) + " W"}</b> <span>· ${eur(c.today_eur)}</span>`;
+    return `<div class="load ${cls}${sw}"><div class="n">${esc(c.name)}</div><div>${val}</div></div>`;
+  }).join("") : `<div class="muted" style="grid-column:1/-1">Keine EcoFlow Smart Plugs eingerichtet.</div>`;
+}
+$("loads").addEventListener("click", async (ev) => {
+  const tile = ev.target.closest(".load.sw"); if (!tile) return;
+  const name = tile.dataset.plug, on = tile.dataset.on === "0";
+  try { render(await api("/api/home/plug", { name, on })); toast(`${name} ${on ? "ein" : "aus"}`); }
+  catch (e) { toast("Fehler: " + e.message); }
+});
+
+function render(d) {
+  data = d;
+  const devs = d.ecoflow_devices || [];
+  const online = devs.filter(x => x.online).length + (d.consumers || []).filter(c => c.source === "ecoflow" && c.online).length;
+  const total = devs.length + (d.consumers || []).filter(c => c.source === "ecoflow").length;
+  $("status").textContent = total ? `${online} von ${total} online` : "keine Geräte";
+  $("status").className = "pill " + (total && online === total ? "ok" : online ? "" : "bad");
+  renderStreams(devs);
+  renderPowerStream(d);
+  renderToday(d.ecoflow_today);
+  renderPlugs(d.consumers || []);
+}
+async function refresh() {
+  try { render(await api("/api/home")); }
+  catch (e) { $("status").textContent = "nicht erreichbar"; $("status").className = "pill bad"; }
+}
+window.addEventListener("resize", () => data && renderPowerStream(data));
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
+refresh(); setInterval(() => { if (!document.hidden) refresh(); }, 10000);
+</script>
+</body>
+</html>

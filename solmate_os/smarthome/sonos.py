@@ -137,7 +137,7 @@ class Sonos:
         if not self.hosts:
             self.hosts = await ssdp_discover()
             if not self.hosts:
-                raise IntegrationError("Sonos: keine Lautsprecher gefunden – IP-Adresse unter [home.sonos] hosts eintragen")
+                raise IntegrationError("Sonos: keine Lautsprecher gefunden – IP-Adresse unter [smarthome.sonos] hosts eintragen")
 
     async def stop(self) -> None:
         if self._own_session and self._session:

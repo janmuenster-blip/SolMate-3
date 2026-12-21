@@ -5,11 +5,46 @@ from __future__ import annotations
 import os
 import tomllib
 from dataclasses import dataclass, field
-from datetime import time
+from datetime import date, time
 from pathlib import Path
 from typing import Any
 
-from .home.config import HomeConfig
+from .charging import ChargeConfig
+from .follow import FollowConfig
+from .forecast import ForecastConfig, Plane
+from .shelly import ShellyDevice
+from .smarthome.config import SmartHomeConfig
+from .tariff import PricePeriod, Tariff
+from .waste import DEFAULT_TYPES, WasteRule, WasteType
+
+
+ENV_FILE = Path.home() / ".config" / "solmate-os" / "env"
+
+
+def load_env_file(path: Path = ENV_FILE) -> None:
+    """Liest Passwörter/Schlüssel aus ~/.config/solmate-os/env (KEY='wert'), falls nicht schon gesetzt.
+
+    So funktionieren auch einzelne Befehle (status, ecoflow-devices …) ohne vorheriges ``set -a; . env``.
+    Bereits gesetzte Umgebungsvariablen haben Vorrang.
+    """
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return
+    values: dict[str, str] = {}
+    for line in lines:  # wie in der Shell: spätere Zeilen überschreiben frühere
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key = key.strip().removeprefix("export ").strip()
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+            value = value[1:-1]
+        if key.isidentifier() and value:
+            values[key] = value
+    for key, value in values.items():
+        os.environ.setdefault(key, value)
 
 
 def parse_hhmm(value: str) -> time:
@@ -37,6 +72,132 @@ class ScheduleRule:
         if now >= self.start:
             return weekday in self.weekdays
         return (weekday - 1) % 7 in self.weekdays and now < self.end
+
+
+@dataclass
+class HomeDevice:
+    """Weiteres EcoFlow-Gerät für die Hausansicht (Stream-Einheit oder PowerStream)."""
+
+    sn: str
+    name: str = ""
+    kind: str = "auto"  # auto | stream | powerstream | smartplug
+    watts_scale: float | None = None  # PowerStream liefert 0,1 W → 0.1 (automatisch)
+    switchable: bool = False  # Smart Plug in der HOME-App schaltbar
+
+
+@dataclass
+class HomeConfig:
+    title: str = "Unser Haus"
+    interval_s: float = 60.0
+    # Welches Gerät die Solarerzeugung misst: auto (PowerStream, sonst SolMate) | powerstream | solmate |
+    # sum (nur wenn PowerStream und SolMate *getrennte* Module haben – sonst doppelt gezählt)
+    solar_source: str = "auto"
+    report_hour: int = 20  # täglicher WLAN-Bericht zum SolMate ab dieser Stunde
+    devices: list[HomeDevice] = field(default_factory=list)
+    shelly: list[ShellyDevice] = field(default_factory=list)
+    shelly_interval_s: float = 10.0
+    waste_types: list[WasteType] = field(default_factory=lambda: list(DEFAULT_TYPES))
+    waste_ics_urls: list[str] = field(default_factory=list)
+    waste_ics_files: list[Path] = field(default_factory=list)
+    waste_rules: list[WasteRule] = field(default_factory=list)
+    forecast: ForecastConfig | None = None
+    tariff: Tariff = field(default_factory=Tariff)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "HomeConfig":
+        h = cls()
+        h.title = data.get("title", h.title)
+        h.interval_s = max(30.0, float(data.get("interval_s", h.interval_s)))
+        h.solar_source = data.get("solar_source", h.solar_source)
+        h.report_hour = int(data.get("report_hour", h.report_hour))
+        if h.solar_source not in ("auto", "powerstream", "solmate", "sum"):
+            raise ValueError("solar_source muss auto, powerstream, solmate oder sum sein")
+        for d in data.get("devices", []):
+            kind = d.get("kind", "auto")
+            if kind not in ("auto", "stream", "powerstream", "smartplug"):
+                raise ValueError(f"Unbekannter Gerätetyp: {kind!r}")
+            h.devices.append(
+                HomeDevice(str(d["sn"]), d.get("name", ""), kind,
+                           float(d["watts_scale"]) if "watts_scale" in d else None,
+                           bool(d.get("switchable", False)))
+            )
+
+        h.shelly_interval_s = max(2.0, float(data.get("shelly_interval_s", h.shelly_interval_s)))
+        for d in data.get("shelly", []):
+            role = d.get("role", "load")
+            if role not in ("grid", "load"):
+                raise ValueError(f"Shelly: unbekannte Rolle {role!r} (grid oder load)")
+            h.shelly.append(ShellyDevice(
+                d.get("name", d["host"]), str(d["host"]), role,
+                os.environ.get(d["password_env"]) if d.get("password_env") else d.get("password"),
+                bool(d.get("invert", False)),
+                bool(d.get("switchable", False)),
+            ))
+
+        w = data.get("waste", {})
+        names = {t.key: t for t in DEFAULT_TYPES}
+        for key, t in (w.get("types") or {}).items():
+            base = names.get(key)
+            names[key] = WasteType(
+                key,
+                t.get("name", base.name if base else key),
+                t.get("color", base.color if base else "#888888"),
+                tuple(k.lower() for k in t.get("keywords", base.keywords if base else (key,))),
+            )
+        h.waste_types = list(names.values())
+        urls = w.get("ics_url", [])
+        h.waste_ics_urls = [urls] if isinstance(urls, str) else list(urls)
+        files = w.get("ics_file", [])
+        h.waste_ics_files = [Path(f).expanduser() for f in ([files] if isinstance(files, str) else files)]
+        for r in w.get("rules", []):
+            if r["type"] not in names:
+                raise ValueError(f"Müll: unbekannte Tonne {r['type']!r}")
+            moved = {
+                date.fromisoformat(k): (_as_date(v) if v else None)
+                for k, v in (r.get("moved") or {}).items()
+            }
+            h.waste_rules.append(
+                WasteRule(r["type"], _as_date(r["start"]), int(r.get("every_weeks", 2)), moved)
+            )
+
+        f = data.get("forecast")
+        if f:
+            planes = [
+                Plane(float(p["kwp"]), float(p.get("tilt", 30)), float(p.get("azimuth", 0)), p.get("name", ""))
+                for p in f.get("planes", [])
+            ]
+            if not planes:
+                planes = [Plane(float(f.get("kwp", 0.8)), float(f.get("tilt", 30)), float(f.get("azimuth", 0)))]
+            h.forecast = ForecastConfig(
+                float(f["latitude"]), float(f["longitude"]), planes,
+                float(f.get("system_factor", 0.85)), float(f.get("max_ac_w", 800)),
+            )
+
+        t = data.get("tariff", {})
+        h.tariff = Tariff(
+            provider=t.get("provider", "EnBW"),
+            name=t.get("name", ""),
+            price_ct_kwh=float(t.get("price_ct_kwh", 0)),
+            base_eur_month=float(t.get("base_eur_month", 0)),
+            deposit_eur_month=float(t.get("deposit_eur_month", 0)),
+            contract_start=_as_date(t["contract_start"]) if t.get("contract_start") else None,
+            meter_start_kwh=float(t["meter_start_kwh"]) if "meter_start_kwh" in t else None,
+            feed_in_ct_kwh=float(t.get("feed_in_ct_kwh", 0)),
+            app_url=t.get("app_url", Tariff.app_url),
+            customer_number=str(t.get("customer_number", "")),
+            billing=t.get("billing", "yearly"),
+            prices=[
+                PricePeriod(parse_hhmm(str(p["from"])), parse_hhmm(str(p["to"])), float(p["ct_kwh"]))
+                for p in t.get("prices", [])
+            ],
+        )
+        if h.tariff.billing not in ("yearly", "monthly"):
+            raise ValueError("Tarif: billing muss \"yearly\" oder \"monthly\" sein")
+        return h
+
+
+def _as_date(value: Any) -> date:
+    return value if isinstance(value, date) else date.fromisoformat(str(value))
 
 
 @dataclass
@@ -81,7 +242,10 @@ class Config:
     db_path: Path = Path("solmate.sqlite3")
     retention_days: int = 365
     token_path: Path = Path.home() / ".config" / "solmate-os" / "tokens.json"
-    home: HomeConfig = field(default_factory=lambda: HomeConfig(demo=True))
+    home: HomeConfig = field(default_factory=HomeConfig)
+    smarthome: SmartHomeConfig = field(default_factory=lambda: SmartHomeConfig(demo=True))
+    charging: ChargeConfig = field(default_factory=ChargeConfig)
+    follow: FollowConfig = field(default_factory=FollowConfig)
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "Config":
@@ -152,13 +316,19 @@ class Config:
         cfg.port = int(web.get("port", cfg.port))
         cfg.db_path = Path(sto.get("path", cfg.db_path))
         cfg.retention_days = int(sto.get("retention_days", cfg.retention_days))
+        cfg.home = HomeConfig.from_dict(data.get("home", {}))
+        cfg.smarthome = SmartHomeConfig.from_dict(data.get("smarthome"), default_demo=cfg.mode == "simulator")
+        cfg.charging = ChargeConfig.from_dict(data.get("charging", {}))
+        cfg.follow = FollowConfig.from_dict(data.get("follow", {}))
+        if cfg.home.devices and cfg.mode != "simulator" and not (cfg.ecoflow_access_key and cfg.ecoflow_secret_key):
+            raise ValueError("Hausansicht: für [[home.devices]] werden die EcoFlow-Schlüssel aus [ecoflow] benötigt.")
         if "token_path" in dev:
             cfg.token_path = Path(dev["token_path"]).expanduser()
-        cfg.home = HomeConfig.from_dict(data.get("home"), default_demo=cfg.mode == "simulator")
         return cfg
 
     @classmethod
     def load(cls, path: Path | None) -> "Config":
+        load_env_file()  # Passwörter/Schlüssel aus ~/.config/solmate-os/env
         if path is None:
             return cls()
         with open(path, "rb") as fh:

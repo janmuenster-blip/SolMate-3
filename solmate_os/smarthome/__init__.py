@@ -1,4 +1,4 @@
-"""Home-App: Smart-Home-Geräte aller Hersteller in einer Oberfläche."""
+"""Smart Home: Geräte aller Hersteller in einer Oberfläche."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from ..client import TokenStore
-from .config import HomeConfig
+from .config import SmartHomeConfig
 from .hub import HomeHub
 from .model import Integration, IntegrationError
 
@@ -33,7 +33,7 @@ class Secrets:
         return (lambda: self.load(key)), (lambda v: self.save(key, v))
 
 
-def make_integrations(cfg: HomeConfig, secrets: Secrets, homekit_file: Path) -> tuple[list[Integration], list[str]]:
+def make_integrations(cfg: SmartHomeConfig, secrets: Secrets, homekit_file: Path) -> tuple[list[Integration], list[str]]:
     """Baut alle eingeschalteten Anbindungen. Fehler in der Konfiguration werden gesammelt, nicht geworfen."""
     out: list[Integration] = []
     problems: list[str] = []
@@ -77,16 +77,18 @@ def make_integrations(cfg: HomeConfig, secrets: Secrets, homekit_file: Path) -> 
 
 
 def build_hub(
-    cfg: HomeConfig,
+    cfg: SmartHomeConfig,
     token_path: Path,
     *,
     unlock_pin: str | None = None,
     on_event: Callable[[str, str], None] | None = None,
     boost: Callable[[float, float], Awaitable[None]] | None = None,
+    extra: list[Integration] | None = None,
 ) -> HomeHub | None:
     if not cfg.enabled:
         return None
     integrations, problems = make_integrations(cfg, Secrets(token_path), token_path.with_name("homekit.json"))
+    integrations += extra or []
     hub = HomeHub(cfg, integrations, unlock_pin=unlock_pin, on_event=on_event, boost=boost)
     for p in problems:
         hub.event("error", p)
@@ -94,4 +96,4 @@ def build_hub(
     return hub
 
 
-__all__ = ["HomeConfig", "HomeHub", "Secrets", "build_hub", "make_integrations"]
+__all__ = ["SmartHomeConfig", "HomeHub", "Secrets", "build_hub", "make_integrations"]

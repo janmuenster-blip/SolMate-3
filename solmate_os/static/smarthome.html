@@ -532,7 +532,11 @@ function primary(d) {
   if (!d.online) { openSheet(d.id); return; }
   if (navigator.vibrate) navigator.vibrate(15);
   if (SWITCHABLE.indexOf(d.kind) >= 0 || (d.kind === "other" && hasCap(d, "on_off"))) setDevice(d, { on: !d.state.on });
-  else if (d.kind === "speaker") setDevice(d, { playing: !d.state.playing });
+  else if (d.kind === "speaker") {
+    // Nichts geladen (kein Titel/Sender) → Details mit Favoriten statt „Play“, das Sonos ablehnen würde
+    if (!d.state.playing && !d.state.title) openSheet(d.id);
+    else setDevice(d, { playing: !d.state.playing });
+  }
   else if (d.kind === "camera") openCam(d.id);
   else openSheet(d.id);
 }

@@ -19,7 +19,7 @@ from solmate_os.smarthome.dirigera import DirigeraHub, code_challenge, merge_rel
 from solmate_os.smarthome.homeconnect import HomeConnect
 from solmate_os.smarthome.homekit import parse_accessories, short
 from solmate_os.smarthome.hub import HomeHub, PinRequired
-from solmate_os.smarthome.model import IntegrationError
+from solmate_os.smarthome.model import Device, IntegrationError
 from solmate_os.smarthome.sonos import Sonos, parse_didl, parse_topology
 from solmate_os.simulator import SimulatedSolMate
 from solmate_os.storage import Storage
@@ -540,3 +540,17 @@ def test_empty_section_enables_integration():
     cfg = Config.from_dict({"smarthome": {"sonos": {}}})
     assert cfg.smarthome.sonos == {} and not cfg.smarthome.demo
     assert Config.from_dict({}).smarthome.demo  # Simulator ohne [smarthome]: Demo-Zuhause
+
+
+async def test_sonos_play_with_nothing_loaded_gives_clear_message():
+    """Echte Beam ohne Quelle: Play → UPnP-Fehler 701; die App soll sagen, was zu tun ist."""
+    s = Sonos({"hosts": ["10.0.0.9"]})
+    s._groups = {"RINCON_1": {"host": "10.0.0.9", "members": [{"name": "Wohnzimmer"}]}}
+
+    async def soap(host, service, action, **args):
+        raise IntegrationError(f"Sonos {action}: Fehler 701")
+
+    s.soap = soap
+    dev = Device("sonos:RINCON_1", "sonos", "RINCON_1", "Wohnzimmer", "speaker")
+    with pytest.raises(IntegrationError, match="Favoriten wählen"):
+        await s.set(dev, {"playing": True})

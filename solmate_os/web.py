@@ -298,6 +298,15 @@ def create_app(ctl: Controller, home=None, smarthome: HomeHub | None = None) -> 
         changes = {k: v for k, v in body.items() if k not in ("id", "pin")}
         return await hub_call(hub.set(str(body.get("id", "")), changes, body.get("pin")))
 
+    @routes.post("/api/smarthome/favorites")
+    async def smarthome_favorites(req: web.Request) -> web.Response:
+        """Favoriten in der gewünschten Reihenfolge setzen: {"ids": ["ikea:…", "haus:…"]}."""
+        hub, body = need_hub(), await body_of(req)
+
+        async def run():
+            return hub.set_favorites(body.get("ids"))
+        return await hub_call(run())
+
     @routes.post("/api/smarthome/action")
     async def smarthome_action(req: web.Request) -> web.Response:
         hub, body = need_hub(), await body_of(req)

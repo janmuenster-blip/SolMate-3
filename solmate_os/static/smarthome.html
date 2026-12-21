@@ -242,7 +242,7 @@
       justify-content: center; font-size: 20px; background: rgba(255,255,255,.22); }
   body.hb .dtile .nm { font-size: 14px; font-weight: 650; -webkit-line-clamp: 1; }
   body.hb .dtile .st { color: rgba(255,255,255,.8); }
-  body.hb .dtile > div:nth-child(2) { min-width: 0; flex: 1; }
+  body.hb .dtile > div:nth-of-type(2) { min-width: 0; flex: 1; }
   body.hb .dtile .more { position: static; flex: none; width: 28px; height: 28px; color: inherit; opacity: .6; margin-right: -4px; }
   body.hb .dtile.on, body.hb .stile.on { background: rgba(255,255,255,.94); color: #1d2330; }
   body.hb .dtile.on .st { color: #677085; }
@@ -298,6 +298,43 @@
   body.hb .chip.on svg.i { color: #e0a800; }
   body.hb .chip.warn svg.i { color: #c4302b; }
   a.qbtn { text-decoration: none; color: inherit; }
+
+  /* ---------- Haustürkamera auf der Startseite ---------- */
+  .doorcam { position: relative; border-radius: 18px; overflow: hidden; background: #000; margin-bottom: 12px; }
+  .doorcam img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; background: #111; }
+  .doorcam .dchead { position: absolute; top: 0; left: 0; right: 0; display: flex; align-items: center; gap: 8px; padding: 10px 12px;
+                     background: linear-gradient(rgba(0,0,0,.55), transparent); color: #fff; font-weight: 650; }
+  .doorcam .dchead b { flex: 1; }
+  .doorcam .live { font-size: 11px; font-weight: 750; letter-spacing: .06em; padding: 3px 7px; border-radius: 6px; background: #d64545; color: #fff; }
+  .doorcam .live.wait { background: rgba(255,255,255,.28); }
+  .doorcam .dcmsg { position: absolute; left: 0; right: 0; top: 42%; text-align: center; color: #fff; padding: 0 20px; font-size: 14px; }
+  .doorcam .dcmsg button { margin-top: 10px; }
+  .doorcam .dcfoot { position: absolute; left: 0; right: 0; bottom: 0; display: flex; gap: 10px; padding: 12px;
+                     background: linear-gradient(transparent, rgba(0,0,0,.6)); }
+  .doorcam .dcfoot button, .doorcam .dcmsg button { border: 0; border-radius: 14px; padding: 12px 16px; font: inherit; font-size: 15px; font-weight: 650;
+                     cursor: pointer; background: rgba(255,255,255,.25); color: #fff; -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); }
+  .doorcam .dcfoot button.danger { flex: 1; background: #d64545; }
+  @media (min-width: 700px) { .doorcam img { aspect-ratio: 16 / 9; max-height: 48vh; } }
+
+  /* ---------- Favoriten bearbeiten ---------- */
+  .sechead { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .sechead .acts { display: flex; gap: 6px; }
+  .dtile.edit { touch-action: none; animation: wiggle .35s ease-in-out infinite alternate; }
+  .dtile.edit:nth-child(2n) { animation-delay: .17s; }
+  @keyframes wiggle { from { -webkit-transform: rotate(-.6deg); transform: rotate(-.6deg); } to { -webkit-transform: rotate(.6deg); transform: rotate(.6deg); } }
+  .dtile.dragging { opacity: .5; animation: none; }
+  .dtile .badge { position: absolute; top: -7px; left: -7px; width: 26px; height: 26px; border-radius: 50%; border: 0; font-size: 16px; font-weight: 800;
+                  line-height: 26px; padding: 0; text-align: center; cursor: pointer; background: #ff453a; color: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.3); z-index: 2; }
+  .dtile .badge.add { background: #30d158; }
+  .dtile.addable { opacity: .8; }
+  .favhint { color: var(--muted); padding: 6px 2px 2px; font-size: 14px; }
+  body.hb .favhint { color: rgba(255,255,255,.8); }
+  .addroom { margin-top: 14px; }
+
+  /* ---------- Raum: Infos oben ---------- */
+  .roominfo { margin: 2px 0 6px; }
+  .roominfo .chip { display: flex; align-items: center; gap: 6px; }
+  .roominfo .chip .i { width: 18px; height: 18px; }
 </style>
 </head>
 <body class="hb">
@@ -308,6 +345,12 @@
   </header>
   <main>
     <section class="card problems" id="problems" hidden><h2>Einrichtung prüfen</h2><ul id="problemlist"></ul></section>
+    <section class="doorcam" id="doorcam" hidden>
+      <img id="dcimg" alt="Livebild Haustür">
+      <div class="dchead"><b id="dcname">Haustür</b><span class="live wait" id="dclive">VERBINDE …</span></div>
+      <div class="dcmsg" id="dcmsg">Kamera wird eingeschaltet …</div>
+      <div class="dcfoot"><button class="danger" data-dc="open" id="dcopen">Haustür öffnen</button><button data-dc="full" aria-label="Vollbild">Vollbild</button></div>
+    </section>
     <div class="chips" id="statuschips"></div>
     <section>
       <h3>Schnellzugriff</h3>
@@ -319,7 +362,8 @@
       </div>
     </section>
     <section id="scenebox"><h3>Szenen</h3><div class="grid" id="scenes"></div></section>
-    <section id="favbox"><h3>Favoriten</h3><div class="grid" id="favs"></div></section>
+    <section id="favbox"><div class="sechead"><h3>Favoriten</h3><div class="acts"><button class="mini" data-favedit="1" id="favbtn">Bearbeiten</button></div></div>
+      <div class="grid" id="favs"></div><div id="favadd"></div></section>
     <section id="securitybox"><h3>Haustür &amp; Sicherheit</h3><div class="grid" id="security"></div></section>
     <section id="mediabox"><h3>Musik</h3><div class="grid" id="media"></div></section>
     <section id="appbox"><h3>Haushalt</h3><div class="grid" id="appliances"></div></section>
@@ -335,7 +379,7 @@
 </div>
 
 <div class="view" id="v-rooms">
-  <header><div><h1>Räume</h1><div class="muted">Tippen schaltet · lange drücken für Details</div></div></header>
+  <header><div><h1 id="roomtitle">Räume</h1><div class="muted" id="roomsub">Tippen schaltet · lange drücken für Details</div></div></header>
   <main>
     <div class="chips" id="roomchips"></div>
     <div id="roomlist"></div>
@@ -451,7 +495,8 @@ const KINDNAME = { light: "Lichter", plug: "Steckdosen", switch: "Schalter", bli
   door: "Türöffner", camera: "Kameras", appliance: "Hausgeräte", speaker: "Lautsprecher", vacuum: "Saugroboter", sensor: "Sensoren",
   remote: "Taster", other: "Sonstiges" };
 const SWITCHABLE = ["light", "plug", "switch"];
-let home = null, view = "home", roomSel = null, kindSel = "light", sheetId = null, busy = 0;
+let home = null, view = "home", roomSel = null, kindSel = "light", sheetId = null, busy = 0, favEdit = false, dragging = null;
+try { roomSel = localStorage.getItem("room"); } catch (e) { /* privater Modus */ }
 
 function byId(id) { return home ? home.devices.find(d => d.id === id) : null; }
 function hasCap(d, c) { return d.caps.indexOf(c) >= 0; }
@@ -497,10 +542,14 @@ function isAlert(d) {
   return (d.kind === "lock" && s.locked === false) || !!s.leak || (s.battery != null && s.battery < 15);
 }
 
-function tile(d, showRoom) {
-  const cls = ["dtile", "k-" + d.kind, isActive(d) ? "on" : "", d.online ? "" : "off", isAlert(d) ? "alert" : ""].join(" ");
+function tile(d, showRoom, mode) {
+  // mode: "edit" = Favorit beim Bearbeiten (verschiebbar, ✕), "add" = kann zu den Favoriten (+)
+  const cls = ["dtile", "k-" + d.kind, isActive(d) ? "on" : "", d.online ? "" : "off", isAlert(d) ? "alert" : "",
+    mode === "edit" ? "edit" : "", mode === "add" ? "addable" : ""].join(" ");
   const ic = svg(d.kind === "lock" && d.state.locked === false ? "unlock" : (SVG[d.kind] ? d.kind : "other"));
-  return `<div class="${cls}" data-id="${esc(d.id)}"><div class="ic">${ic}</div>
+  const badge = mode === "edit" ? `<button class="badge" data-favdel="${esc(d.id)}" aria-label="Aus Favoriten entfernen">−</button>`
+    : mode === "add" ? `<button class="badge add" data-favadd="${esc(d.id)}" aria-label="Zu Favoriten">+</button>` : "";
+  return `<div class="${cls}" data-id="${esc(d.id)}">${badge}<div class="ic">${ic}</div>
     <div><div class="nm">${esc(d.name)}</div><div class="st">${showRoom && d.room ? esc(d.room) + " · " : ""}${esc(statusText(d))}</div></div>
     <button class="more" data-more="${esc(d.id)}" aria-label="Details">⋯</button></div>`;
 }
@@ -572,9 +621,9 @@ function renderHome() {
 
   $("scenes").innerHTML = home.scenes.map(sc => `<button class="stile" data-scene="${esc(sc.id)}"><span class="ic">${svg("scene")}</span><span>${esc(sc.name)}${sc.room ? `<small>${esc(sc.room)}</small>` : ""}</span></button>`).join("");
   $("scenebox").hidden = !home.scenes.length;
-  const favs = devs.filter(d => d.favorite);
-  grid("favs", favs.length ? favs : devs.filter(d => SWITCHABLE.indexOf(d.kind) >= 0).slice(0, 8), true);
+  renderFavs();
   $("favbox").hidden = !devs.length;
+  renderDoorCam();
   const sec = devs.filter(d => d.kind === "lock" || d.kind === "door" || d.kind === "camera");
   grid("security", sec, true); $("securitybox").hidden = !sec.length;
   const media = devs.filter(d => d.kind === "speaker");
@@ -586,18 +635,172 @@ function renderHome() {
   if (sheetId) renderSheet();
 }
 
+// ---------- Favoriten: in der App wählen und verschieben ----------
+function favList() { return (home.favorites || []).map(byId).filter(Boolean); }
+function renderFavs() {
+  if (dragging) return;
+  const favs = favList();
+  $("favbtn").textContent = favEdit ? "Fertig" : "Bearbeiten";
+  $("favs").innerHTML = favs.map(d => tile(d, true, favEdit ? "edit" : null)).join("");
+  if (!favs.length && !favEdit) $("favs").innerHTML = `<div class="favhint">Noch keine Favoriten. „Bearbeiten“ tippen und Kacheln mit + hinzufügen.</div>`;
+  if (!favEdit) { $("favadd").innerHTML = ""; return; }
+  const rest = home.devices.filter(d => !d.favorite);
+  const hint = `<div class="favhint">${favs.length > 1 ? "Kacheln gedrückt halten und an die gewünschte Stelle ziehen. " : ""}− entfernt, + fügt hinzu.</div>`;
+  $("favadd").innerHTML = hint + home.rooms.map(r => {
+    const list = rest.filter(d => (d.room || "Ohne Raum") === r);
+    return list.length ? `<div class="addroom"><h3>${esc(r)}</h3><div class="grid">${list.map(d => tile(d, false, "add")).join("")}</div></div>` : "";
+  }).join("");
+}
+async function saveFavs(ids) {
+  home.favorites = ids;
+  home.devices.forEach(d => { d.favorite = ids.indexOf(d.id) >= 0; });
+  renderHome();
+  try { await homeApi("/api/smarthome/favorites", { ids: ids }); }
+  catch (e) { toast("Fehler: " + e.message); loadHome(); }
+}
+function toggleFav(id, on) {
+  const ids = (home.favorites || []).filter(x => x !== id);
+  if (on) ids.push(id);
+  saveFavs(ids);
+}
+// Ziehen zum Sortieren (Pointer-Events: Finger, Stift und Maus; geht auch mit iPadOS 16)
+let dragStart = null;
+document.addEventListener("pointerdown", (ev) => {
+  if (!favEdit || ev.target.closest(".badge")) return;
+  const t = ev.target.closest("#favs .dtile.edit"); if (!t) return;
+  dragStart = { t: t, x: ev.clientX, y: ev.clientY };
+});
+document.addEventListener("pointermove", (ev) => {
+  if (!dragStart) return;
+  if (!dragging) {
+    if (Math.abs(ev.clientX - dragStart.x) + Math.abs(ev.clientY - dragStart.y) < 8) return;
+    dragging = dragStart.t; dragging.classList.add("dragging"); busy++;
+  }
+  ev.preventDefault();
+  const el = document.elementFromPoint(ev.clientX, ev.clientY);
+  const over = el && el.closest("#favs .dtile.edit");
+  if (!over || over === dragging) return;
+  const r = over.getBoundingClientRect();
+  const after = ev.clientY > r.bottom - r.height / 3 || (ev.clientY > r.top && ev.clientX > r.left + r.width / 2);
+  over.parentNode.insertBefore(dragging, after ? over.nextSibling : over);
+}, { passive: false });
+function endDrag() {
+  const was = dragging; dragStart = null;
+  if (!was) return;
+  was.classList.remove("dragging"); dragging = null; busy--;
+  longFired = true;  // folgendes „click“ nicht als Tippen werten
+  setTimeout(() => { longFired = false; }, 50);
+  saveFavs(Array.prototype.map.call(document.querySelectorAll("#favs .dtile"), t => t.dataset.id));
+}
+document.addEventListener("pointerup", endDrag);
+document.addEventListener("pointercancel", endDrag);
+
+// ---------- Haustürkamera auf der Startseite ----------
+const DC_IDLE_MS = 3 * 60 * 1000;  // ohne Berührung nach 3 min pausieren (iPad an der Wand, Außenstation schonen)
+let dcCam = null, dcRunning = false, dcTimer = null;
+function homeCam() { return home ? home.devices.find(d => d.kind === "camera" && d.online) || null : null; }
+function renderDoorCam() {
+  const c = homeCam();
+  $("doorcam").hidden = !c;
+  if (!c) { stopDoorCam(); return; }
+  $("dcname").textContent = c.name;
+  const door = doorFor(c);
+  $("dcopen").hidden = !door;
+  if (door) $("dcopen").innerHTML = `${svg("door")} ${esc(door.name)} öffnen`;
+  if (dcCam !== c.id) { dcCam = c.id; dcRunning = false; }
+  syncDoorCam();
+}
+function syncDoorCam() {
+  const want = !!dcCam && view === "home" && !document.hidden && !camId && !$("doorcam").hidden;
+  if (want && !dcRunning && !dcPaused) startDoorCam();
+  else if (!want && dcRunning) stopDoorCam();
+}
+let dcPaused = false;
+function dcMsg(text, btn) {
+  $("dcmsg").hidden = !text;
+  $("dcmsg").innerHTML = text ? esc(text) + (btn ? `<br><button data-dc="start">${esc(btn)}</button>` : "") : "";
+}
+function startDoorCam() {
+  const img = $("dcimg");
+  dcRunning = true; dcPaused = false;
+  $("dclive").textContent = "VERBINDE …"; $("dclive").className = "live wait";
+  dcMsg("Kamera wird eingeschaltet …");
+  img.onload = () => { dcMsg(""); $("dclive").textContent = "LIVE"; $("dclive").className = "live"; };
+  img.onerror = () => {
+    if (!dcRunning) return;
+    stopDoorCam(true);
+    dcMsg("Kein Bild – Außenstation belegt oder nicht erreichbar.", "Erneut versuchen");
+  };
+  img.src = "/api/smarthome/camera.mjpg?id=" + encodeURIComponent(dcCam) + "&t=" + Date.now();
+  touchDoorCam();
+}
+function stopDoorCam(keepPaused) {
+  clearTimeout(dcTimer);
+  const img = $("dcimg"); img.onload = img.onerror = null;
+  if (dcRunning) { img.removeAttribute("src"); img.src = "data:,"; }  // Strom beenden
+  dcRunning = false;
+  if (keepPaused) dcPaused = true;
+  $("dclive").textContent = "AUS"; $("dclive").className = "live wait";
+}
+function touchDoorCam() {
+  clearTimeout(dcTimer);
+  if (dcRunning) dcTimer = setTimeout(() => { stopDoorCam(true); dcMsg("Livebild pausiert.", "Livebild starten"); }, DC_IDLE_MS);
+}
+["pointerdown", "scroll"].forEach(n => document.addEventListener(n, () => { if (dcRunning) touchDoorCam(); }, { passive: true }));
+$("doorcam").addEventListener("click", async (ev) => {
+  const b = ev.target.closest("[data-dc]"); if (!b) return;
+  const c = byId(dcCam); if (!c) return;
+  if (b.dataset.dc === "start") { dcPaused = false; startDoorCam(); return; }
+  if (b.dataset.dc === "full") { stopDoorCam(); openCam(c.id); return; }
+  if (b.dataset.dc === "open") {
+    const door = doorFor(c); if (!door) return;
+    const pin = askPin(`${door.name} jetzt öffnen?`); if (pin === null) return;
+    if (await deviceAction(door, "open", { pin: pin })) toast("Tür wird geöffnet");
+  }
+});
+document.addEventListener("visibilitychange", () => { if (!document.hidden) dcPaused = false; syncDoorCam(); });
+
+const INFO_KINDS = ["sensor", "remote"];  // im Raum oben als kleine Infos (Klima, Tür/Fenster, Bewegung, Taster)
+const PLUG_KINDS = ["plug", "switch"];
+function infoChip(d) {
+  return `<button class="chip big ${isAlert(d) ? "warn" : ""}" data-more="${esc(d.id)}">${svg(SVG[d.kind] ? d.kind : "other")}<span>${esc(d.name)}<small>${esc(statusText(d))}</small></span></button>`;
+}
+function section(title, list, acts) {
+  if (!list.length) return "";
+  return `<div class="room-head"><div><h2>${title}</h2></div>${acts || ""}</div><div class="grid">${list.map(d => tile(d, false)).join("")}</div>`;
+}
+function onOffActs(target) {
+  return `<div class="acts"><button class="mini" data-group="${esc(target)}" data-on="1">An</button><button class="mini" data-group="${esc(target)}" data-on="0">Aus</button></div>`;
+}
 function renderRooms() {
   const rooms = home.rooms;
-  $("roomchips").innerHTML = [`<button class="chip ${roomSel ? "" : "on"}" data-room="">Alle</button>`]
-    .concat(rooms.map(r => `<button class="chip ${roomSel === r ? "on" : ""}" data-room="${esc(r)}">${esc(r)}</button>`)).join("");
-  const show = roomSel ? [roomSel] : rooms;
-  $("roomlist").innerHTML = show.map(r => {
-    const list = home.devices.filter(d => (d.room || "Ohne Raum") === r);
-    const lights = list.filter(d => d.kind === "light"), on = lights.filter(d => d.state.on).length;
-    const acts = lights.length ? `<div class="acts"><button class="mini" data-group="room:${esc(r)}:light" data-on="1">An</button><button class="mini" data-group="room:${esc(r)}" data-on="0">Aus</button></div>` : "";
-    return `<div class="room-head"><div><h2>${esc(r)}</h2><div class="muted">${lights.length ? `${on} von ${lights.length} Lichtern an` : `${list.length} Geräte`}</div></div>${acts}</div>
-      <div class="grid">${list.map(d => tile(d, false)).join("")}</div>`;
-  }).join("") || `<div class="empty">Noch keine Geräte – siehe „Verbindungen“ unter Geräte.</div>`;
+  if (!rooms.length) {
+    $("roomchips").innerHTML = ""; $("roomlist").innerHTML = `<div class="empty">Noch keine Geräte – siehe „Verbindungen“ unter Geräte.</div>`;
+    return;
+  }
+  if (rooms.indexOf(roomSel) < 0) roomSel = rooms[0];
+  $("roomchips").innerHTML = rooms.map(r => `<button class="chip ${roomSel === r ? "on" : ""}" data-room="${esc(r)}">${esc(r)}</button>`).join("");
+  const r = roomSel;
+  const list = home.devices.filter(d => (d.room || "Ohne Raum") === r);
+  const info = list.filter(d => INFO_KINDS.indexOf(d.kind) >= 0)
+    .sort((a, b) => (b.state.temperature_c != null) - (a.state.temperature_c != null) || (a.kind === "remote") - (b.kind === "remote"));
+  const favIds = home.favorites || [];
+  const favs = favIds.map(id => list.find(d => d.id === id)).filter(Boolean);
+  const rest = list.filter(d => !d.favorite && INFO_KINDS.indexOf(d.kind) < 0);
+  const lights = rest.filter(d => d.kind === "light"), plugs = rest.filter(d => PLUG_KINDS.indexOf(d.kind) >= 0);
+  const others = rest.filter(d => d.kind !== "light" && PLUG_KINDS.indexOf(d.kind) < 0);
+  const allLights = list.filter(d => d.kind === "light"), on = allLights.filter(d => d.state.on).length;
+  const temps = list.filter(d => d.state.temperature_c != null).map(d => d.state.temperature_c);
+  $("roomtitle").textContent = r;
+  $("roomsub").textContent = [temps.length ? `${fmt(temps[0], 1)} °C` : null,
+    allLights.length ? `${on} von ${allLights.length} Lichtern an` : `${list.length} Geräte`].filter(Boolean).join(" · ");
+  $("roomlist").innerHTML =
+    (info.length ? `<div class="chips roominfo">${info.map(infoChip).join("")}</div>` : "") +
+    section("Favoriten", favs) +
+    section("Licht", lights, lights.length > 1 ? onOffActs(`room:${r}:light`) : "") +
+    section("Steckdosen", plugs, plugs.filter(d => hasCap(d, "on_off")).length > 1 ? onOffActs(`room:${r}:plug,switch`) : "") +
+    section("Weitere", others) ||
+    `<div class="empty">Keine schaltbaren Geräte in diesem Raum.</div>`;
 }
 
 function renderDevices() {
@@ -632,6 +835,7 @@ function renderSheet() {
   if (document.activeElement && document.activeElement.dataset && document.activeElement.dataset.range) return;
   const s = d.state, src = { ikea: "IKEA", aqara: "Aqara", homeconnect: "Home Connect", comelit: "Comelit", homekit: "HomeKit", sonos: "Sonos", ecovacs: "Ecovacs", demo: "Demo" }[d.integration] || d.integration;
   let html = `<h2>${esc(d.name)}</h2><div class="sub2">${esc(d.room || "Ohne Raum")} · ${esc(src)}${d.online ? "" : " · nicht erreichbar"}</div>`;
+  html += `<div class="btnrow"><button data-do="fav">${d.favorite ? "★ Aus Favoriten entfernen" : "☆ Zu Favoriten hinzufügen"}</button></div>`;
   if (hasCap(d, "on_off")) html += `<button class="bigtoggle ${s.on ? "on" : ""}" data-do="toggle">${s.on ? "Ein – tippen zum Ausschalten" : "Aus – tippen zum Einschalten"}</button>`;
   if (hasCap(d, "brightness")) html += range("brightness", "Helligkeit", s.brightness, 1, 100, 1, "%");
   if (hasCap(d, "color_temp")) html += range("color_temp", "Lichtfarbe (warm ↔ kalt)", s.color_temp, s.color_temp_min || 2200, s.color_temp_max || 4000, 50, "K", "ct");
@@ -687,6 +891,7 @@ $("sheetbody").addEventListener("click", async (ev) => {
   if (ds.do === "close") return closeSheet();
   if (ds.do === "cam") { const c = camFor(d); closeSheet(); if (c) openCam(c.id); return; }
   if (ds.do === "toggle") return setDevice(d, { on: !d.state.on });
+  if (ds.do === "fav") { toggleFav(d.id, !d.favorite); toast(d.favorite ? "Aus Favoriten entfernt" : "Zu Favoriten hinzugefügt"); return; }
   if (ds.set) { const ch = {}; ch[ds.set] = ds.set === "position" ? +ds.val : ds.val === "1"; return setDevice(d, ch); }
   if (ds.do === "lock") return setDevice(d, { locked: true });
   if (ds.do === "unlock") { const pin = askPin(`${d.name} wirklich entriegeln?`); if (pin === null) return; return setDevice(d, { locked: false }, { pin: pin }); }
@@ -741,6 +946,7 @@ function closeCam() {
   const img = $("camimg"); img.onload = img.onerror = null;
   img.removeAttribute("src"); img.src = "data:,";  // Strom beenden
   $("cam").classList.remove("on");
+  if (typeof syncDoorCam === "function") setTimeout(syncDoorCam, 0);
 }
 $("cam").addEventListener("click", async (ev) => {
   const b = ev.target.closest("[data-cam]"); if (!b) return;
@@ -758,7 +964,7 @@ document.addEventListener("visibilitychange", () => { if (document.hidden && cam
 // ---------- Tippen, langes Drücken, Szenen, Gruppen ----------
 let pressTimer = null, pressed = null, longFired = false;
 document.addEventListener("pointerdown", (ev) => {
-  const t = ev.target.closest(".dtile"); if (!t || ev.target.closest(".more")) return;
+  const t = ev.target.closest(".dtile"); if (!t || ev.target.closest(".more") || ev.target.closest(".badge") || t.matches(".edit, .addable")) return;
   pressed = t; longFired = false;
   pressTimer = setTimeout(() => { longFired = true; if (navigator.vibrate) navigator.vibrate(25); openSheet(t.dataset.id); }, 480);
 });
@@ -767,7 +973,13 @@ document.addEventListener("contextmenu", (ev) => { if (ev.target.closest(".dtile
 document.addEventListener("click", async (ev) => {
   const more = ev.target.closest("[data-more]");
   if (more) { ev.stopPropagation(); return openSheet(more.dataset.more); }
+  const fe = ev.target.closest("[data-favedit]");
+  if (fe) { favEdit = !favEdit; renderFavs(); return; }
+  const fa = ev.target.closest("[data-favadd]"), fd = ev.target.closest("[data-favdel]");
+  if (fa || fd) { toggleFav((fa || fd).dataset[fa ? "favadd" : "favdel"], !!fa); return; }
   const t = ev.target.closest(".dtile");
+  if (t && t.matches(".addable")) { toggleFav(t.dataset.id, true); return; }
+  if (t && t.matches(".edit")) return;
   if (t) { if (longFired) { longFired = false; return; } const d = byId(t.dataset.id); if (d) primary(d); return; }
   const sc = ev.target.closest("[data-scene]");
   if (sc) {
@@ -789,7 +1001,7 @@ document.addEventListener("click", async (ev) => {
     return;
   }
   const rc = ev.target.closest("[data-room]");
-  if (rc) { roomSel = rc.dataset.room || null; renderRooms(); return; }
+  if (rc) { roomSel = rc.dataset.room || null; try { localStorage.setItem("room", roomSel); } catch (e) { /* privater Modus */ } renderRooms(); window.scrollTo(0, 0); return; }
   const kc = ev.target.closest("[data-kind]");
   if (kc) { kindSel = kc.dataset.kind; if (kc.dataset.viewGo) showView(kc.dataset.viewGo); renderDevices(); return; }
   const tab = ev.target.closest("[data-view]");
@@ -799,10 +1011,12 @@ $("energymini").onclick = () => showView("energy");
 
 function showView(v) {
   view = v;
+  if (v !== "home" && favEdit) { favEdit = false; renderFavs(); }
   document.querySelectorAll(".view").forEach(el => el.classList.toggle("on", el.id === "v-" + v));
   document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.view === v));
   window.scrollTo(0, 0);
   try { localStorage.setItem("view", v); } catch (e) { /* privater Modus */ }
+  syncDoorCam();
   loadEnergy();
 }
 

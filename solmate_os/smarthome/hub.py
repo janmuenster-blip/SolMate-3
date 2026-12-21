@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import hmac
+import json
 import logging
+import os
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
 from .config import SmartHomeConfig
@@ -40,8 +43,12 @@ class HomeHub:
         unlock_pin: str | None = None,
         on_event: Callable[[str, str], None] | None = None,
         boost: Callable[[float, float], Awaitable[None]] | None = None,
+        layout_path: Path | None = None,
     ):
         self.cfg = cfg
+        # In der App gesetzte Favoriten (geordnet). None = noch nie geändert → favorite=true aus der config.toml
+        self.layout_path = layout_path
+        self.favorites: list[str] | None = self._load_favorites()
         self.integrations = {i.key: i for i in integrations}
         self.unlock_pin = cfg.unlock_pin or unlock_pin
         self.on_event = on_event
@@ -148,6 +155,35 @@ class HomeHub:
         if ev is not None:
             asyncio.get_running_loop().call_later(delay, ev.set)
 
+    # --- Favoriten (in der App sortierbar) ----------------------------------------------------------
+
+    def _load_favorites(self) -> list[str] | None:
+        if not self.layout_path or not self.layout_path.exists():
+            return None
+        try:
+            favs = json.loads(self.layout_path.read_text()).get("favorites")
+        except (OSError, ValueError, AttributeError) as err:
+            log.warning("Favoriten nicht lesbar (%s): %s", self.layout_path, err)
+            return None
+        return [str(f) for f in favs] if isinstance(favs, list) else None
+
+    def favorite_ids(self) -> list[str]:
+        if self.favorites is not None:
+            return list(self.favorites)
+        return [d.id for d in sorted(self.devices.values(), key=lambda d: (d.room or "~", d.name.lower())) if d.favorite]
+
+    def set_favorites(self, ids: Any) -> dict[str, Any]:
+        if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids) or len(ids) > 200:
+            raise ValueError("Liste von Geräte-IDs erwartet")
+        # Unbekannte IDs behalten (Gerät vielleicht gerade offline), doppelte entfernen
+        self.favorites = list(dict.fromkeys(ids))
+        if self.layout_path:
+            self.layout_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.layout_path.with_suffix(".tmp")
+            tmp.write_text(json.dumps({"favorites": self.favorites}, ensure_ascii=False, indent=1))
+            os.replace(tmp, self.layout_path)
+        return {"favorites": self.favorites}
+
     # --- Abfragen ---------------------------------------------------------------------------------
 
     def visible(self) -> list[Device]:
@@ -162,9 +198,13 @@ class HomeHub:
     def snapshot(self) -> dict[str, Any]:
         devs = sorted(self.visible(), key=lambda d: (d.room or "~", d.kind, d.name.lower()))
         on = lambda kind: sum(1 for d in devs if d.kind == kind and d.online and d.is_on)  # noqa: E731
+        visible = {d.id for d in devs}
+        favs = [f for f in self.favorite_ids() if f in visible]
+        fav_set = set(favs)
         return {
             "rooms": self.rooms(),
-            "devices": [d.to_dict() for d in devs],
+            "devices": [{**d.to_dict(), "favorite": d.id in fav_set} for d in devs],
+            "favorites": favs,
             "scenes": [s.to_dict() for s in self.scenes.values()],
             "integrations": [{"key": k, **v} for k, v in self.status_by_integration.items()],
             "summary": {
@@ -283,7 +323,7 @@ class HomeHub:
             return [d for d in devs if d.kind in GROUPS[target]]
         if target.startswith("room:"):
             room, _, kind = target[5:].partition(":")
-            kinds = (kind,) if kind else SWITCHABLE + (BLIND,)
+            kinds = tuple(kind.split(",")) if kind else SWITCHABLE + (BLIND,)
             return [d for d in devs if (d.room or NO_ROOM) == room and d.kind in kinds]
         dev_id = target.removeprefix("device:")
         if dev_id in self.devices:

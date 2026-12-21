@@ -278,6 +278,7 @@ solmate-os -c config.toml sonos-discover
 | POST | `/api/home/meter` | Zählerstand `{"kwh": 14420.5, "day": "2026-11-22"}`; `{"day": …, "delete": true}` löscht |
 | GET | `/api/smarthome` | Smart Home: Räume, Geräte, Szenen, Verbindungsstatus |
 | POST | `/api/smarthome/device` | `{"id": "ikea:…", "on": true, "brightness": 60}`; auch `color_temp`, `position`, `volume`, `playing`, `locked` (+ `pin`) |
+| POST | `/api/smarthome/favorites` | `{"ids": ["ikea:…", "haus:Kaffeemaschine"]}` – Favoriten in dieser Reihenfolge (die App setzt sie über „Bearbeiten“; gespeichert in `~/.config/solmate-os/smarthome-layout.json`) |
 | POST | `/api/smarthome/action` | `{"id": "comelit:opendoor-0", "action": "open", "pin": "…"}`; auch `stop`, `next`, `favorite`, `clean`, `dock` … |
 | POST | `/api/smarthome/group` | `{"target": "all_lights", "on": false}`; Ziele `all`, `all_plugs`, `room:Küche`, `room:Küche:light` … |
 | GET | `/api/smarthome/camera.jpg?id=…` / `camera.mjpg?id=…` | Kamera: Standbild (JPEG) bzw. Livebild (MJPEG) |

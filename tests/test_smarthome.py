@@ -554,3 +554,32 @@ async def test_sonos_play_with_nothing_loaded_gives_clear_message():
     dev = Device("sonos:RINCON_1", "sonos", "RINCON_1", "Wohnzimmer", "speaker")
     with pytest.raises(IntegrationError, match="Favoriten wählen"):
         await s.set(dev, {"playing": True})
+
+
+async def test_favorites_set_in_app_are_ordered_and_persisted(tmp_path):
+    layout = tmp_path / "smarthome-layout.json"
+    hub, _ = await demo_hub(layout_path=layout)
+    ids = [d["id"] for d in hub.snapshot()["devices"]][:3]
+    hub.set_favorites([ids[2], ids[0], ids[2], "ikea:gibt-es-nicht"])
+    snap = hub.snapshot()
+    assert snap["favorites"] == [ids[2], ids[0]]  # Reihenfolge bleibt, Doppelte/Unbekannte nicht angezeigt
+    assert {d["id"] for d in snap["devices"] if d["favorite"]} == {ids[0], ids[2]}
+    hub2, _ = await demo_hub(layout_path=layout)  # nach Neustart noch da
+    assert hub2.snapshot()["favorites"] == [ids[2], ids[0]]
+    with pytest.raises(ValueError):
+        hub.set_favorites("kaputt")
+
+
+async def test_favorites_api(tmp_path):
+    hub, _ = await demo_hub(layout_path=tmp_path / "l.json")
+    ctl = Controller(Config(), SimulatedSolMate(), Storage(":memory:"))
+    client = TestClient(TestServer(create_app(ctl, smarthome=hub)))
+    await client.start_server()
+    try:
+        dev = hub.snapshot()["devices"][0]["id"]
+        r = await client.post("/api/smarthome/favorites", json={"ids": [dev]})
+        assert r.status == 200 and (await r.json())["favorites"] == [dev]
+        r = await client.post("/api/smarthome/favorites", json={"ids": 5})
+        assert r.status == 502
+    finally:
+        await client.close()

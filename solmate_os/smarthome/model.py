@@ -17,9 +17,10 @@ SENSOR = "sensor"        # Temperatur, Tür/Fenster, Bewegung …
 REMOTE = "remote"        # Fernbedienung / Taster (batteriebetrieben, nur Anzeige)
 SPEAKER = "speaker"      # Lautsprecher (Sonos)
 VACUUM = "vacuum"        # Saugroboter
+CAMERA = "camera"        # Kamera (Standbild/Livebild)
 OTHER = "other"
 
-KINDS = (LIGHT, PLUG, SWITCH, BLIND, LOCK, DOOR, APPLIANCE, SPEAKER, VACUUM, SENSOR, REMOTE, OTHER)
+KINDS = (LIGHT, PLUG, SWITCH, BLIND, LOCK, DOOR, CAMERA, APPLIANCE, SPEAKER, VACUUM, SENSOR, REMOTE, OTHER)
 SWITCHABLE = (LIGHT, PLUG, SWITCH)
 
 # Fähigkeiten
@@ -34,6 +35,7 @@ PROGRAM = "program"      # laufendes Programm stoppen
 VOLUME = "volume"        # Lautstärke 0–100
 PLAYBACK = "playback"    # Wiedergabe/Pause, weiter/zurück, Favoriten
 CLEAN = "clean"          # Saugroboter: clean, pause, resume, dock, locate
+VIDEO = "video"          # Kamera: /api/smarthome/camera.jpg und /api/smarthome/camera.mjpg
 
 
 @dataclass

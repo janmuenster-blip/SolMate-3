@@ -11,7 +11,7 @@ from typing import Any
 
 from .config import SmartHomeConfig
 from .model import (
-    CLEAN, BLIND, BRIGHTNESS, COLOR_TEMP, DOOR, LIGHT, LOCK, LOCKING, ON_OFF, OPEN, PLAYBACK, PLUG, POSITION, POWER, PROGRAM,
+    CLEAN, BLIND, VIDEO, BRIGHTNESS, COLOR_TEMP, DOOR, LIGHT, LOCK, LOCKING, ON_OFF, OPEN, PLAYBACK, PLUG, POSITION, POWER, PROGRAM,
     SPEAKER, SWITCH, VOLUME, SWITCHABLE, Device, Integration, IntegrationError, Scene, clamp,
 )
 
@@ -265,6 +265,16 @@ class HomeHub:
             self.event("warn", f"{dev.name}: Tür geöffnet")
         self.poke(dev.integration)
         return dev
+
+    def camera(self, device_id: str):
+        """Bildquelle einer Kamera (hat ``snapshot()`` und ``frames()``)."""
+        dev = self.get(device_id)
+        if VIDEO not in dev.caps:
+            raise IntegrationError(f"{dev.name} ist keine Kamera")
+        integ = self.integrations[dev.integration]
+        if not hasattr(integ, "camera"):
+            raise IntegrationError(f"{dev.name}: kein Kamerabild verfügbar")
+        return integ.camera(dev.native_id)
 
     def resolve(self, target: str) -> list[Device]:
         """Ziele: all, all_lights, all_plugs, all_switches, room:<Name>[:light|plug|switch], <Geräte-ID>."""

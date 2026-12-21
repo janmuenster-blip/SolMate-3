@@ -6,13 +6,13 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="Zuhause">
+<meta name="apple-mobile-web-app-title" content="HOME">
 <meta name="theme-color" content="#f5f6f8" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#12151b" media="(prefers-color-scheme: dark)">
 <link rel="apple-touch-icon" href="/icon-180.png">
 <link rel="icon" type="image/png" href="/icon-192.png">
 <link rel="manifest" href="/smarthome.webmanifest">
-<title>Zuhause</title>
+<title>HOME</title>
 <style>
   :root {
     --bg: #f5f6f8; --card: #ffffff; --text: #1d2330; --muted: #677085; --line: #e2e5eb;
@@ -103,7 +103,7 @@
   ul.events .warn { color: var(--boost); }
   #toast { position: fixed; bottom: calc(16px + env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%);
            background: var(--text); color: var(--bg); padding: 10px 16px; border-radius: 10px; opacity: 0;
-           transition: opacity .3s; pointer-events: none; max-width: 90vw; text-align: center; }
+           transition: opacity .3s; pointer-events: none; max-width: 90vw; text-align: center; z-index: 50; }
   [hidden] { display: none !important; }
 
   /* ---------- Home-App ---------- */
@@ -265,6 +265,25 @@
   body.hb nav.tabs button span { filter: none; opacity: .8; }
   /* Detailansicht bleibt hell/dunkel wie das System */
   #sheet { color: var(--text); }
+  /* Kamera-Vollbild */
+  #cam { position: fixed; top: 0; left: 0; right: 0; bottom: 0; z-index: 40; background: #000; display: none;
+         flex-direction: column; align-items: stretch; justify-content: center; }
+  #cam.on { display: flex; }
+  #cam .camhead { position: absolute; top: 0; left: 0; right: 0; display: flex; align-items: center; gap: 10px;
+         padding: calc(env(safe-area-inset-top) + 10px) 16px 10px; color: #fff;
+         background: linear-gradient(rgba(0,0,0,.65), rgba(0,0,0,0)); }
+  #cam .camhead b { flex: 1; font-size: 17px; }
+  #cam .live { font-size: 12px; font-weight: 700; letter-spacing: .06em; padding: 3px 8px; border-radius: 6px; background: #d64545; color: #fff; }
+  #cam .live.wait { background: rgba(255,255,255,.25); }
+  #cam img { width: 100%; max-height: 100%; object-fit: contain; background: #000; }
+  #cam .camfoot { position: absolute; left: 0; right: 0; bottom: 0; display: flex; gap: 12px; justify-content: center;
+         padding: 14px 16px calc(env(safe-area-inset-bottom) + 18px); background: linear-gradient(rgba(0,0,0,0), rgba(0,0,0,.65)); }
+  #cam .camfoot button, #cam .camhead button { border: 0; border-radius: 14px; padding: 13px 20px; font-size: 16px; font-weight: 600;
+         background: rgba(255,255,255,.18); color: #fff; display: inline-flex; align-items: center; gap: 8px; }
+  #cam .camfoot button.danger { background: #d64545; }
+  #cam .camhead button { padding: 8px 14px; font-size: 15px; }
+  #cam .msg { position: absolute; left: 16px; right: 16px; top: 50%; transform: translateY(-50%); text-align: center; color: #ddd; font-size: 15px; }
+  #cam .i { width: 20px; height: 20px; }
 
   /* Linien-Icons */
   svg.i { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; vertical-align: -5px; flex: none; }
@@ -361,6 +380,12 @@
     </div>
   </main>
 </div>
+<div id="cam" role="dialog" aria-modal="true" aria-label="Kamera">
+  <div class="camhead"><b id="camname">Kamera</b><span id="camlive" class="live wait">VERBINDE …</span><button data-cam="close">Fertig</button></div>
+  <img id="camimg" alt="Kamerabild">
+  <div id="cammsg" class="msg">Kamera wird eingeschaltet …</div>
+  <div class="camfoot"><button data-cam="reload">Neu laden</button><button id="camopen" class="danger" data-cam="open"></button></div>
+</div>
 <div id="toast"></div>
 
 <script>
@@ -396,6 +421,7 @@ const SVG = {
   lock: '<rect x="5" y="11" width="14" height="10" rx="2.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/><path d="M12 15v2"/>',
   unlock: '<rect x="5" y="11" width="14" height="10" rx="2.5"/><path d="M8 11V8a4 4 0 0 1 7.8-1.3"/><path d="M12 15v2"/>',
   door: '<path d="M6 21V4.5A1.5 1.5 0 0 1 7.5 3h9A1.5 1.5 0 0 1 18 4.5V21M4 21h16"/><path d="M14.5 12v.01"/>',
+  camera: '<rect x="3" y="6.5" width="13" height="11" rx="2.5"/><path d="M16 10.5l5-3v9l-5-3"/>',
   appliance: '<rect x="4" y="3" width="16" height="18" rx="3"/><circle cx="12" cy="13" r="4.5"/><path d="M7.5 6.5h2"/>',
   speaker: '<rect x="6" y="3" width="12" height="18" rx="3"/><circle cx="12" cy="14" r="3"/><path d="M12 7.5v.01"/>',
   vacuum: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="3"/><path d="M9 6h6"/>',
@@ -419,10 +445,10 @@ const SVG = {
 function svg(name, cls) { return `<svg class="i ${cls || ""}" viewBox="0 0 24 24" aria-hidden="true">${SVG[name] || SVG.other}</svg>`; }
 
 // Bewusst ohne Funktionen ab Safari 17 (Ziel: iPad mit iPadOS 16.7 und aktuelle iPhones).
-const ICON = { light: "💡", plug: "🔌", switch: "🎚️", blind: "🪟", lock: "🔒", door: "🚪", appliance: "🧺",
+const ICON = { light: "💡", plug: "🔌", switch: "🎚️", blind: "🪟", lock: "🔒", door: "🚪", camera: "📷", appliance: "🧺",
   speaker: "🔊", vacuum: "🤖", sensor: "🌡️", remote: "🎛️", other: "📦" };
 const KINDNAME = { light: "Lichter", plug: "Steckdosen", switch: "Schalter", blind: "Rollos", lock: "Schlösser",
-  door: "Türöffner", appliance: "Hausgeräte", speaker: "Lautsprecher", vacuum: "Saugroboter", sensor: "Sensoren",
+  door: "Türöffner", camera: "Kameras", appliance: "Hausgeräte", speaker: "Lautsprecher", vacuum: "Saugroboter", sensor: "Sensoren",
   remote: "Taster", other: "Sonstiges" };
 const SWITCHABLE = ["light", "plug", "switch"];
 let home = null, view = "home", roomSel = null, kindSel = "light", sheetId = null, busy = 0;
@@ -440,6 +466,7 @@ function statusText(d) {
     case "blind": return s.position == null ? "–" : s.position >= 99 ? "Offen" : s.position <= 1 ? "Geschlossen" : `${Math.round(s.position)} % offen`;
     case "lock": return s.locked === true ? "Verriegelt" : s.locked === false ? "Entriegelt" : "Status unbekannt";
     case "door": return "Tippen zum Öffnen";
+    case "camera": return s.live ? "Live" : "Tippen für Livebild";
     case "appliance": return [s.operation, s.program, s.remaining_s ? "noch " + dur(s.remaining_s) : null].filter(Boolean).join(" · ") || "–";
     case "speaker": return s.playing ? (s.title || "Spielt") : "Pausiert";
     case "vacuum": return [s.status, s.battery != null ? `${s.battery} %` : null].filter(Boolean).join(" · ") || "–";
@@ -506,6 +533,7 @@ function primary(d) {
   if (navigator.vibrate) navigator.vibrate(15);
   if (SWITCHABLE.indexOf(d.kind) >= 0 || (d.kind === "other" && hasCap(d, "on_off"))) setDevice(d, { on: !d.state.on });
   else if (d.kind === "speaker") setDevice(d, { playing: !d.state.playing });
+  else if (d.kind === "camera") openCam(d.id);
   else openSheet(d.id);
 }
 
@@ -543,7 +571,7 @@ function renderHome() {
   const favs = devs.filter(d => d.favorite);
   grid("favs", favs.length ? favs : devs.filter(d => SWITCHABLE.indexOf(d.kind) >= 0).slice(0, 8), true);
   $("favbox").hidden = !devs.length;
-  const sec = devs.filter(d => d.kind === "lock" || d.kind === "door");
+  const sec = devs.filter(d => d.kind === "lock" || d.kind === "door" || d.kind === "camera");
   grid("security", sec, true); $("securitybox").hidden = !sec.length;
   const media = devs.filter(d => d.kind === "speaker");
   grid("media", media, false); $("mediabox").hidden = !media.length;
@@ -610,6 +638,8 @@ function renderSheet() {
     if (hasCap(d, "lock")) html += `<button class="bigtoggle ok" data-do="lock">${svg("lock")} Verriegeln</button><button class="bigtoggle danger" data-do="unlock">${svg("unlock")} Entriegeln</button>`;
     else html += `<p class="muted">Ver-/Entriegeln ist noch nicht eingerichtet (siehe README, Abschnitt Aqara-Türschloss).</p>`;
   }
+  const cam = camFor(d);
+  if (cam) html += `<button class="bigtoggle" data-do="cam">${svg("camera")} ${d.kind === "camera" ? "Livebild öffnen" : "Kamera ansehen"}</button>`;
   if (hasCap(d, "open")) html += `<button class="bigtoggle danger" data-do="open">${svg("door")} Tür öffnen</button><p class="muted">${home.pin_required ? "Fragt zur Sicherheit nach der PIN." : "Fragt zur Sicherheit nach."}</p>`;
   if (d.kind === "appliance") {
     html += kv([["Gerät", s.appliance_type], ["Status", s.operation], ["Programm", s.program], ["Restzeit", s.remaining_s ? dur(s.remaining_s) : null],
@@ -651,6 +681,7 @@ $("sheetbody").addEventListener("click", async (ev) => {
   const b = ev.target.closest("button"); const d = byId(sheetId); if (!b || !d) return;
   const ds = b.dataset;
   if (ds.do === "close") return closeSheet();
+  if (ds.do === "cam") { const c = camFor(d); closeSheet(); if (c) openCam(c.id); return; }
   if (ds.do === "toggle") return setDevice(d, { on: !d.state.on });
   if (ds.set) { const ch = {}; ch[ds.set] = ds.set === "position" ? +ds.val : ds.val === "1"; return setDevice(d, ch); }
   if (ds.do === "lock") return setDevice(d, { locked: true });
@@ -666,6 +697,59 @@ $("sheetbody").addEventListener("click", async (ev) => {
   }
 });
 $("sheetbg").onclick = closeSheet;
+
+// ---------- Kamera ----------
+// Livebild als MJPEG im <img>; src leeren beendet den Strom (und der Server legt auf).
+let camId = null;
+function camFor(d) {
+  if (d.kind === "camera") return d;
+  if (d.kind !== "door") return null;
+  return home.devices.find(c => c.kind === "camera" && c.integration === d.integration) || null;
+}
+function doorFor(cam) {
+  const doors = home.devices.filter(d => d.kind === "door" && d.integration === cam.integration && hasCap(d, "open"));
+  return doors.find(d => d.state.door_type === "Tür") || doors[0] || null;
+}
+function openCam(id) {
+  const c = byId(id); if (!c) return;
+  camId = id;
+  $("camname").textContent = c.name;
+  const door = doorFor(c);
+  $("camopen").hidden = !door;
+  if (door) $("camopen").innerHTML = `${svg("door")} ${esc(door.name)} öffnen`;
+  $("cam").classList.add("on");
+  startCam();
+}
+function startCam() {
+  const img = $("camimg");
+  $("camlive").textContent = "VERBINDE …"; $("camlive").className = "live wait";
+  $("cammsg").textContent = "Kamera wird eingeschaltet …"; $("cammsg").hidden = false;
+  img.onload = () => { $("cammsg").hidden = true; $("camlive").textContent = "LIVE"; $("camlive").className = "live"; };
+  img.onerror = () => {
+    if (!camId) return;
+    $("camlive").textContent = "AUS"; $("camlive").className = "live wait";
+    $("cammsg").hidden = false; $("cammsg").textContent = "Kein Bild – Außenstation belegt oder nicht erreichbar. „Neu laden“ versucht es erneut.";
+  };
+  img.src = "/api/smarthome/camera.mjpg?id=" + encodeURIComponent(camId) + "&t=" + Date.now();
+}
+function closeCam() {
+  camId = null;
+  const img = $("camimg"); img.onload = img.onerror = null;
+  img.removeAttribute("src"); img.src = "data:,";  // Strom beenden
+  $("cam").classList.remove("on");
+}
+$("cam").addEventListener("click", async (ev) => {
+  const b = ev.target.closest("[data-cam]"); if (!b) return;
+  if (b.dataset.cam === "close") return closeCam();
+  if (b.dataset.cam === "reload") return startCam();
+  if (b.dataset.cam === "open") {
+    const c = byId(camId), door = c && doorFor(c); if (!door) return;
+    const pin = askPin(`${door.name} jetzt öffnen?`); if (pin === null) return;
+    if (await deviceAction(door, "open", { pin: pin })) toast("Tür wird geöffnet");
+  }
+});
+// App im Hintergrund → Kamera aus (spart die Außenstation und den Akku)
+document.addEventListener("visibilitychange", () => { if (document.hidden && camId) closeCam(); });
 
 // ---------- Tippen, langes Drücken, Szenen, Gruppen ----------
 let pressTimer = null, pressed = null, longFired = false;

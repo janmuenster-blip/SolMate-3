@@ -107,7 +107,7 @@ def parse_device(d: dict[str, Any]) -> Device | None:
         if "isOn" in can:
             caps.add(ON_OFF)
             state["on"] = bool(a.get("isOn"))
-    room = (d.get("room") or {}).get("name")
+    room = ((d.get("room") or {}).get("name") or "").strip() or None  # IKEA-App erlaubt Leerzeichen am Ende
     name = (a.get("customName") or "").strip() or a.get("model") or dtype
     return Device(f"ikea:{d['id']}", "ikea", d["id"], name, kind, room, bool(d.get("isReachable", True)),
                   caps, state, model=a.get("model"))

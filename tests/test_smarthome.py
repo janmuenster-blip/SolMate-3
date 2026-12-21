@@ -215,12 +215,12 @@ def test_dirigera_merges_multipart_devices():
         dev("s_6", "controller", "genericSwitch", "s", None, customName="Schalter Rot", model="BILRESA scroll wheel"),
         dev("l_1", "light", "light", "l", "Flur", customName="Flur", isOn=True),
         dev("l_2", "light", "light", "l", "Flur", customName="Flur 2", isOn=False),
-        dev("v_1", "sensor", "environmentSensor", None, "Wohnzimmer", customName="Luft Sensor ", currentPM25=2),
+        dev("v_1", "sensor", "environmentSensor", None, "Schlafzimmer\xa0", customName="Luft Sensor ", currentPM25=2),
     ]
     devs = {d.native_id: d for d in merge_related(raw)}
     assert set(devs) == {"t_1", "s_3", "l_1", "l_2", "v_1"}  # Lampen bleiben einzeln
     assert devs["t_1"].state["temperature_c"] == 22.3 and devs["t_1"].state["humidity"] == 67 and devs["t_1"].room == "Büro"
-    assert devs["v_1"].name == "Luft Sensor"
+    assert devs["v_1"].name == "Luft Sensor" and devs["v_1"].room == "Schlafzimmer"
 
 
 def test_dirigera_needs_token():

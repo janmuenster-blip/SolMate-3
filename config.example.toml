@@ -87,3 +87,88 @@ port = 8080
 [storage]
 path = "solmate.sqlite3"
 retention_days = 365
+
+# ==================================================================================================
+# Home-App: Smart-Home-Geräte aller Hersteller (Einrichtung Schritt für Schritt: siehe README)
+# Jede Anbindung ist nur aktiv, wenn ihr Abschnitt existiert. Ohne [home] läuft im Simulator das Demo-Zuhause.
+# ==================================================================================================
+[home]
+demo = true                  # Demo-Zuhause zum Ausprobieren – mit echten Geräten auf false setzen
+# unlock_pin = "2580"        # PIN fürs Entriegeln und den Türöffner (sonst die PIN aus [web]; besser: HOME_UNLOCK_PIN)
+# room_order = ["Wohnzimmer", "Küche", "Schlafzimmer", "Bad", "Flur", "Büro"]
+
+# Geräte umbenennen, Räumen zuordnen, als Favorit markieren oder ausblenden (IDs: solmate-os home-devices)
+# [home.devices."ikea:1a2b3c4d_1"]
+# name = "Leselampe"
+# room = "Wohnzimmer"
+# favorite = true
+# [home.devices."aqara:lumi.158d0001"]
+# hidden = true
+
+# Eigene Szenen – Schritte laufen nacheinander. Ziele: all, all_lights, all_plugs, all_switches, all_speakers,
+# room:<Raum>, room:<Raum>:light, oder eine Geräte-ID. Außerdem: scene, delay_s, boost (SolMate).
+# [[home.scenes]]
+# name = "Gute Nacht"
+# icon = "🌙"
+# actions = [
+#   { target = "all_lights", on = false },
+#   { target = "all_plugs", on = false },
+#   { target = "all_speakers", playing = false },
+#   { device = "aqara:lumi.lock1", locked = true },
+#   { device = "ikea:abcd_1", on = true, brightness = 10 },
+# ]
+# [[home.scenes]]
+# name = "Waschtag"
+# icon = "🧺"
+# actions = [ { boost = { minutes = 20, watts = 800 } } ]
+
+# --- IKEA DIRIGERA (lokal) ----------------------------------------------------------------------
+# [home.ikea]
+# host = "192.168.1.20"      # danach einmalig: solmate-os -c config.toml ikea-pair
+
+# --- Aqara Hub M3 (Aqara-Cloud, Open API) -------------------------------------------------------
+# [home.aqara]
+# region = "ger"             # Europa
+# app_id = "..."             # aus developer.aqara.com
+# key_id = "..."
+# app_key = "..."            # besser: AQARA_APP_KEY
+# account = "du@example.com" # danach: solmate-os -c config.toml aqara-login
+#
+# Türschloss (U200 Lite). Ressourcen ermitteln: solmate-os -c config.toml aqara-resources <did>
+# [[home.aqara.locks]]
+# did = "aqara.lock.xxxxxxxx"
+# name = "Haustür"
+# state_resource = "13.xx.85"   # Ressource, die zu/offen meldet
+# locked_values = [1]
+# battery_resource = "8.0.2001"
+# lock_scene = "..."            # Aqara-Szene „Tür verriegeln“ (Szenen-ID aus home-devices)
+# unlock_scene = "..."          # Aqara-Szene „Tür entriegeln“, falls Aqara das erlaubt
+
+# --- Home Connect (Bosch/Siemens/Neff …) --------------------------------------------------------
+# [home.homeconnect]
+# client_id = "..."          # aus developer.home-connect.com (Device Flow)
+# client_secret = "..."      # besser: HOMECONNECT_CLIENT_SECRET
+# rooms = { "BOSCH-SMV...-68A40E1B2C3D" = "Küche" }   # danach: solmate-os -c config.toml homeconnect-login
+
+# --- Comelit-Gegensprechanlage (lokal, ICONA, Port 64100) --------------------------------------
+# [home.comelit]
+# host = "192.168.1.30"      # IP der Innenstation (z. B. 6741W)
+# token = "..."              # Benutzer-Token (siehe README), besser: COMELIT_TOKEN
+# room = "Eingang"
+# open_frame = "standard"    # falls die Tür nicht aufgeht: "short" probieren
+
+# --- HomeKit-Geräte (lokal, WLAN/Thread) – pip install ".[homekit]" ------------------------------
+# [home.homekit]
+# rooms = { "stehlampe" = "Wohnzimmer" }   # Name aus homekit-pair → Raum
+
+# --- Sonos (lokal) ------------------------------------------------------------------------------
+# [home.sonos]
+# hosts = ["192.168.1.40"]   # leer = automatisch suchen (solmate-os sonos-discover)
+# rooms = { "Living Room" = "Wohnzimmer" }
+
+# --- Ecovacs Deebot (Ecovacs-Cloud) – pip install ".[ecovacs]", Python 3.13 ---------------------
+# [home.ecovacs]
+# account = "du@example.com"
+# password = "..."           # besser: ECOVACS_PASSWORD
+# country = "DE"
+# room = "Flur"

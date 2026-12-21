@@ -1,6 +1,6 @@
 {
-  "name": "SolMate OS",
-  "short_name": "SolMate",
+  "name": "Home · SolMate",
+  "short_name": "Home",
   "description": "Steuerung für EET SolMate 3 und EcoFlow Stream",
   "start_url": "/",
   "scope": "/",

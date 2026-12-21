@@ -11,6 +11,8 @@ from pathlib import Path
 from aiohttp import web
 
 from .controller import Controller
+from .home.hub import HomeHub, PinRequired
+from .home.model import IntegrationError
 
 STATIC = Path(__file__).parent / "static"
 COOKIE = "solmate_os"
@@ -43,7 +45,7 @@ button{background:#5b9cf0;color:#fff;border:0;font-weight:600}p{color:#ef6b6b;te
 <button>Anmelden</button>__ERROR__</form></body></html>"""
 
 
-def create_app(ctl: Controller) -> web.Application:
+def create_app(ctl: Controller, home: HomeHub | None = None) -> web.Application:
     routes = web.RouteTableDef()
     pin = ctl.cfg.pin
 
@@ -149,6 +151,63 @@ def create_app(ctl: Controller) -> web.Application:
         watts = _number(body, "watts", ctl.cfg.boost_watts)
         await ctl.start_boost(minutes, watts)
         return web.json_response(ctl.status())
+
+    # --- Home-App -------------------------------------------------------------------------------
+
+    def need_home() -> HomeHub:
+        if home is None:
+            raise web.HTTPNotFound(text="Home-App ist ausgeschaltet")
+        return home
+
+    async def body_of(req: web.Request) -> dict:
+        try:
+            body = await req.json()
+        except Exception:  # noqa: BLE001
+            raise web.HTTPBadRequest(text="JSON erwartet")
+        if not isinstance(body, dict):
+            raise web.HTTPBadRequest(text="JSON-Objekt erwartet")
+        return body
+
+    async def home_call(coro) -> web.Response:
+        try:
+            result = await coro
+        except PinRequired as err:
+            raise web.HTTPForbidden(text=str(err))
+        except KeyError as err:
+            raise web.HTTPNotFound(text=f"Nicht gefunden: {err.args[0] if err.args else ''}")
+        except (IntegrationError, ValueError, TypeError) as err:
+            raise web.HTTPBadGateway(text=str(err) or err.__class__.__name__)
+        payload = need_home().snapshot()
+        if isinstance(result, dict):
+            payload["result"] = result
+        return web.json_response(payload)
+
+    @routes.get("/api/home")
+    async def home_state(_: web.Request) -> web.Response:
+        return web.json_response(need_home().snapshot())
+
+    @routes.post("/api/home/device")
+    async def home_device(req: web.Request) -> web.Response:
+        hub, body = need_home(), await body_of(req)
+        changes = {k: v for k, v in body.items() if k not in ("id", "pin")}
+        return await home_call(hub.set(str(body.get("id", "")), changes, body.get("pin")))
+
+    @routes.post("/api/home/action")
+    async def home_action(req: web.Request) -> web.Response:
+        hub, body = need_home(), await body_of(req)
+        params = {k: v for k, v in body.items() if k not in ("id", "action", "pin")}
+        return await home_call(hub.action(str(body.get("id", "")), str(body.get("action", "")), body.get("pin"), params))
+
+    @routes.post("/api/home/group")
+    async def home_group(req: web.Request) -> web.Response:
+        hub, body = need_home(), await body_of(req)
+        changes = {k: v for k, v in body.items() if k != "target"}
+        return await home_call(hub.group(str(body.get("target", "")), changes))
+
+    @routes.post("/api/home/scene")
+    async def home_scene(req: web.Request) -> web.Response:
+        hub, body = need_home(), await body_of(req)
+        return await home_call(hub.run_scene(str(body.get("id", "")), body.get("pin")))
 
     app = web.Application(middlewares=[auth])
     app.add_routes(routes)

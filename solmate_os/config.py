@@ -9,6 +9,8 @@ from datetime import time
 from pathlib import Path
 from typing import Any
 
+from .home.config import HomeConfig
+
 
 def parse_hhmm(value: str) -> time:
     hours, minutes = value.strip().split(":")
@@ -79,6 +81,7 @@ class Config:
     db_path: Path = Path("solmate.sqlite3")
     retention_days: int = 365
     token_path: Path = Path.home() / ".config" / "solmate-os" / "tokens.json"
+    home: HomeConfig = field(default_factory=lambda: HomeConfig(demo=True))
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "Config":
@@ -151,6 +154,7 @@ class Config:
         cfg.retention_days = int(sto.get("retention_days", cfg.retention_days))
         if "token_path" in dev:
             cfg.token_path = Path(dev["token_path"]).expanduser()
+        cfg.home = HomeConfig.from_dict(data.get("home"), default_demo=cfg.mode == "simulator")
         return cfg
 
     @classmethod

@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "solmate-os"
 version = "0.1.0"
-description = "Steuer- und Überwachungssoftware für den EET SolMate 3"
+description = "Home-App für Smart-Home-Geräte und Steuerung für den EET SolMate 3"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
@@ -13,6 +13,8 @@ dependencies = ["aiohttp>=3.9"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "pytest-asyncio>=0.23"]
+homekit = ["aiohomekit>=3.2"]
+ecovacs = ["deebot-client>=13; python_version >= '3.13'"]
 
 [project.scripts]
 solmate-os = "solmate_os.cli:main"

@@ -15,7 +15,7 @@ from solmate_os.smarthome.aqara import AqaraCloud, sign
 from solmate_os.smarthome.comelit import ComelitIntercom, command_packet, json_packet
 from solmate_os.smarthome.config import SmartHomeConfig
 from solmate_os.smarthome.demo import DemoHome
-from solmate_os.smarthome.dirigera import DirigeraHub, code_challenge, parse_device
+from solmate_os.smarthome.dirigera import DirigeraHub, code_challenge, merge_related, parse_device
 from solmate_os.smarthome.homeconnect import HomeConnect
 from solmate_os.smarthome.homekit import parse_accessories, short
 from solmate_os.smarthome.hub import HomeHub, PinRequired
@@ -201,6 +201,26 @@ async def test_dirigera_roundtrip():
         await hub.stop()
     assert patches == [("l1", [{"attributes": {"isOn": True}}]), ("l1", [{"attributes": {"lightLevel": 40}}]),
                        ("b1", [{"attributes": {"blindsTargetLevel": 0}}]), ("scene", "s1")]
+
+
+def test_dirigera_merges_multipart_devices():
+    """Wie am echten Hub: TIMMERFLOTTE meldet Temperatur und Feuchte als zwei Teile, BILRESA jede Taste einzeln."""
+    def dev(i, typ, dtype, rel, room, **attrs):
+        return {"id": i, "type": typ, "deviceType": dtype, "relationId": rel, "attributes": attrs,
+                "room": {"name": room} if room else None, "isReachable": True}
+    raw = [
+        dev("t_1", "sensor", "environmentSensor", "t", "Büro", customName="Temperatursensor", currentTemperature=22.3, batteryPercentage=84),
+        dev("t_2", "sensor", "environmentSensor", "t", None, customName="Temperatursensor", currentRH=67, batteryPercentage=84),
+        dev("s_3", "controller", "genericSwitch", "s", "Wohnzimmer", customName="Schalter Rot", model="BILRESA scroll wheel"),
+        dev("s_6", "controller", "genericSwitch", "s", None, customName="Schalter Rot", model="BILRESA scroll wheel"),
+        dev("l_1", "light", "light", "l", "Flur", customName="Flur", isOn=True),
+        dev("l_2", "light", "light", "l", "Flur", customName="Flur 2", isOn=False),
+        dev("v_1", "sensor", "environmentSensor", None, "Wohnzimmer", customName="Luft Sensor ", currentPM25=2),
+    ]
+    devs = {d.native_id: d for d in merge_related(raw)}
+    assert set(devs) == {"t_1", "s_3", "l_1", "l_2", "v_1"}  # Lampen bleiben einzeln
+    assert devs["t_1"].state["temperature_c"] == 22.3 and devs["t_1"].state["humidity"] == 67 and devs["t_1"].room == "Büro"
+    assert devs["v_1"].name == "Luft Sensor"
 
 
 def test_dirigera_needs_token():

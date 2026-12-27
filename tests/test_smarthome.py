@@ -128,7 +128,9 @@ async def test_web_api(tmp_path):
         assert "Zuhause" in await (await c.get("/smarthome")).text()
 
 
-async def test_build_hub_collects_config_problems(tmp_path):
+async def test_build_hub_collects_config_problems(tmp_path, monkeypatch):
+    for var in ("COMELIT_TOKEN", "AQARA_APP_KEY", "HOMECONNECT_CLIENT_SECRET", "ECOVACS_PASSWORD", "HOME_UNLOCK_PIN"):
+        monkeypatch.delenv(var, raising=False)  # auf dem Mac stehen echte Werte in der Umgebung
     cfg = SmartHomeConfig.from_dict({"demo": True, "ikea": {"host": "10.0.0.2"}, "comelit": {"host": "10.0.0.3"}})
     hub = build_hub(cfg, tmp_path / "tokens.json")
     assert hub is not None and list(hub.integrations) == ["demo"]

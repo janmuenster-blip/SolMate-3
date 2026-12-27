@@ -106,7 +106,8 @@ fi
   "$PY" -m venv .venv &&
   .venv/bin/pip install --quiet --upgrade pip &&
   .venv/bin/pip install --quiet ".[dev]" &&
-  .venv/bin/python -m pytest -q -p no:cacheprovider
+  env -i HOME="$TESTDIR/home" PATH="$PATH" LANG="${LANG:-de_DE.UTF-8}" TMPDIR="${TMPDIR:-/tmp}" \
+    .venv/bin/python -m pytest -q -p no:cacheprovider   # ohne Passwörter/Token aus der env-Datei
 ) > "$STATE_DIR/test-$SHORT.log" 2>&1
 if [ $? -ne 0 ]; then
   log "❌ Tests für $SHORT fehlgeschlagen – nichts geändert, Version gesperrt. Details: $STATE_DIR/test-$SHORT.log"

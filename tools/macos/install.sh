@@ -77,6 +77,7 @@ SPEC="."; [ -n "$EXTRAS" ] && SPEC=".[$EXTRAS]"
 "$PY" -m venv --clear .venv   # --clear: alte/kaputte Umgebung (andere Python-Version) ersetzen
 .venv/bin/pip install --quiet --upgrade pip
 .venv/bin/pip install --quiet "$SPEC"
+bash "$REPO/tools/macos/fix-libs.sh" "$REPO/.venv"
 echo "SolMate OS installiert ($SPEC)."
 
 if [ ! -f config.toml ]; then

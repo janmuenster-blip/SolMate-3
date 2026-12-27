@@ -146,7 +146,8 @@ healthy() {
 apply() {  # $1 = Commit
   git -c advice.detachedHead=false checkout --quiet "$BRANCH" 2>/dev/null || git checkout --quiet -B "$BRANCH"
   git reset --quiet --hard "$1" &&
-  .venv/bin/pip install --quiet "$SPEC" >> "$LOG" 2>&1
+  .venv/bin/pip install --quiet "$SPEC" >> "$LOG" 2>&1 &&
+  { [ ! -f tools/macos/fix-libs.sh ] || bash tools/macos/fix-libs.sh "$REPO/.venv" >> "$LOG" 2>&1; }
 }
 
 if ! apply "$NEW"; then

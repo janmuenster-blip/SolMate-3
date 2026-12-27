@@ -553,6 +553,8 @@ function renderCosts(t, hasMeter) {
     rows.push(["Kosten inkl. Grundpreis", eur(d.total_eur), eur(m.total_eur)]);
   }
   rows.push(["Eigener Solarstrom", `${fmt(d.own_kwh, 2)} kWh`, `${fmt(m.own_kwh, 1)} kWh`]);
+  if ((d.charge_kwh || 0) > 0 || (m.charge_kwh || 0) > 0)
+    rows.push(["Aus dem Netz geladen", `${fmt(d.charge_kwh, 2)} kWh · ${eur(d.charge_eur)}`, `${fmt(m.charge_kwh, 1)} kWh · ${eur(m.charge_eur)}`]);
   rows.push([`<span class="saved">Gespart</span>`, `<span class="saved">${eur(d.saved_eur)}</span>`, `<span class="saved">${eur(m.saved_eur)}</span>`]);
   $("costs").innerHTML = rows.map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td></tr>`).join("");
   const hints = [];

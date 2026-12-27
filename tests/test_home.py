@@ -376,3 +376,37 @@ async def test_plug_switch_api_respects_switchable(tmp_path):
         assert (await client.post("/api/home/plug", json={"name": "Gibtsnicht", "on": True})).status == 404
         assert FakeEcoFlow.sent == [("HW52K", False)]
     assert any("Kaffeemaschine" in e["message"] and "ausgeschaltet" in e["message"] for e in storage.events())
+
+
+def test_grid_charging_costs_cheap_price():
+    """Nur Solarstrom ist kostenlos: geladener Netzstrom kostet den Preis zur Ladezeit."""
+    t = enbw_tariff()
+    # 2 kWh abgegeben (teuer, 38,79 ct), davon 1 kWh vorher günstig geladen (32,81 ct)
+    c = period_costs(t, {"own_wh": 1000, "own_ct": 2 * 38.79, "charge_wh": 1000, "charge_ct": 32.81}, days=1)
+    assert c["own_kwh"] == 1.0 and c["charge_kwh"] == 1.0 and c["charge_eur"] == 0.33
+    assert c["saved_eur"] == round((2 * 38.79 - 32.81) / 100, 2)  # 0,45 €
+
+
+async def test_home_energy_separates_grid_charging(tmp_path):
+    from solmate_os.models import LiveValues
+
+    cfg = Config()
+    cfg.home = HomeConfig.from_dict({"tariff": {"prices": [
+        {"from": "00:00", "to": "06:00", "ct_kwh": 30}, {"from": "06:00", "to": "24:00", "ct_kwh": 40}]}})
+    storage = Storage(tmp_path / "db")
+    ctl = Controller(cfg, SimulatedSolMate(seed=1), storage)
+    home = HomeService(cfg, storage, ctl)
+    day = home.power_clock().replace(hour=0, minute=0, second=0, microsecond=0)
+
+    def sample(at, pv, inject):
+        storage.add_sample(LiveValues(at, pv, inject, pv - inject, 50.0, 25.0))
+
+    for m in range(61):  # 01:00–02:00 Günstig-Laden: 1 kW aus dem Netz (Einspeisung −1000 W)
+        sample(day + timedelta(hours=1, minutes=m), 0.0, -1000.0)
+    for m in range(61):  # 07:00–08:00: 2 kW ins Haus, 1 kW davon Solar
+        sample(day + timedelta(hours=7, minutes=m), 1000.0, 2000.0)
+    e = home._energy()["today"]
+    assert round(e["charge_wh"]) == 1000 and round(e["charge_ct"], 1) == 30.0
+    assert round(e["own_wh"]) == 1000  # nur der Solaranteil
+    c = home.summary()["tariff"]["today"]
+    assert c["own_kwh"] == 1.0 and c["charge_kwh"] == 1.0 and c["saved_eur"] == 0.5  # 80 ct − 30 ct

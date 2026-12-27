@@ -144,7 +144,12 @@ def period_costs(t: Tariff, e: dict[str, Any], days: float) -> dict[str, Any]:
     """Kosten und Ersparnis für einen Zeitraum (``days`` für den anteiligen Grundpreis).
 
     ``e`` enthält Energie (Wh) und bereits mit dem jeweiligen Arbeitspreis bewertete Beträge (ct):
-    import_wh/import_ct (None ohne Netzzähler), own_wh/own_ct, export_wh/export_ct.
+    import_wh/import_ct (None ohne Netzzähler), own_wh/own_ct, export_wh/export_ct und charge_wh/charge_ct
+    (Strom, den der SolMate aus dem Netz geladen hat).
+
+    Nur Solarstrom ist kostenlos: own_ct ist der Wert von allem, was der SolMate ins Haus abgegeben hat (zum
+    Preis der Abgabezeit); davon gehen die Kosten der Netzladung (zum Preis der Ladezeit) ab. Bei günstig
+    geladenem Strom bleibt so nur der Preisunterschied als Ersparnis.
     """
     base = t.base_eur_month * 12 / 365 * days
     import_wh = e.get("import_wh")
@@ -154,12 +159,14 @@ def period_costs(t: Tariff, e: dict[str, Any], days: float) -> dict[str, Any]:
         "import_kwh": round(import_wh / 1000, 2) if import_wh is not None else None,
         "own_kwh": round(own_wh / 1000, 2),
         "export_kwh": round(export_wh / 1000, 2),
+        "charge_kwh": round((e.get("charge_wh") or 0.0) / 1000, 2),
+        "charge_eur": _eur(e.get("charge_ct") or 0.0),
         "base_eur": round(base, 2),
     }
     out["energy_eur"] = _eur(e.get("import_ct") or 0.0) if import_wh is not None else None
     out["total_eur"] = round(out["energy_eur"] + base, 2) if out["energy_eur"] is not None else None
     used_own_ct = max(0.0, (e.get("own_ct") or 0.0) - (e.get("export_ct") or 0.0))
-    out["saved_eur"] = _eur(used_own_ct + export_wh / 1000 * t.feed_in_ct_kwh)
+    out["saved_eur"] = _eur(used_own_ct - (e.get("charge_ct") or 0.0) + export_wh / 1000 * t.feed_in_ct_kwh)
     return out
 
 

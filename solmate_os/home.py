@@ -494,10 +494,16 @@ class HomeService:
                     "out_wh": integrate(series)["pos_wh"],
                     "pv_wh": integrate(st.power_series("home_samples", "pv_w", since, dev.sn))["pos_wh"],
                 }
-            for series in sources:
+            charge_wh = charge_ct = 0.0
+            for n, series in enumerate(sources):
                 e = integrate(series, price)
                 own_wh += e["pos_wh"]
                 own_ct += e["pos_ct"]
+                if n == 0:  # SolMate: negative Einspeisung = Laden aus dem Netz (z. B. Günstig-Laden)
+                    charge_wh, charge_ct = e["neg_wh"], e["neg_ct"]
+            # Netzstrom, der im Akku landet und später wieder abgegeben wird, ist kein Solarstrom:
+            # er kostet den Preis zur Ladezeit. Eigener Solarstrom = Abgabe ins Haus minus Netzladung.
+            own_wh = max(0.0, own_wh - charge_wh)
             grid: dict[str, float] | None = None
             if self._grid_shellies():  # Shelly am Zählerkasten hat Vorrang
                 grid = {"pos_wh": 0.0, "neg_wh": 0.0, "pos_ct": 0.0, "neg_ct": 0.0}
@@ -514,6 +520,7 @@ class HomeService:
                     loads[name] = {"wh": e["pos_wh"], "ct": e["pos_ct"]}
             out[key] = {
                 "own_wh": own_wh, "own_ct": own_ct,
+                "charge_wh": charge_wh, "charge_ct": charge_ct,
                 "import_wh": grid["pos_wh"] if grid else None, "import_ct": grid["pos_ct"] if grid else None,
                 "export_wh": grid["neg_wh"] if grid else 0.0, "export_ct": grid["neg_ct"] if grid else 0.0,
                 "devices": per_device,

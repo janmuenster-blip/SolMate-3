@@ -299,6 +299,11 @@
   body.hb .chip.warn svg.i { color: #c4302b; }
   a.qbtn { text-decoration: none; color: inherit; }
   .prod { padding: 14px; }
+  .sbrow { display: flex; justify-content: space-between; gap: 10px; padding: 6px 0; border-top: 1px solid rgba(255,255,255,.18); font-size: 14px; }
+  .sbrow:first-child { border-top: 0; }
+  .sbok { color: #30d158; font-weight: 700; } .sbbad { color: #ffd60a; font-weight: 700; }
+  .sbissues { margin: 10px 0 0; padding-left: 18px; font-size: 13px; line-height: 1.45; }
+  .sbnote { font-size: 12px; opacity: .8; margin-top: 8px; }
   .segs { display: flex; gap: 4px; background: rgba(255,255,255,.15); border-radius: 10px; padding: 3px; margin-bottom: 12px; }
   .segs button { flex: 1; border: 0; background: transparent; color: inherit; font: inherit; font-weight: 600; padding: 7px 0; border-radius: 8px; cursor: pointer; }
   .segs button.on { background: rgba(255,255,255,.92); color: #1d2330; }
@@ -443,6 +448,8 @@
       <div class="legend"><span><i class="lg-solar"></i>Solar</span><span><i class="lg-grid"></i>Aus dem Netz geladen</span></div>
       <table class="prodtab"><thead><tr><th></th><th>Solar</th><th>Ins Haus</th><th>Netz geladen</th><th>Gespart</th></tr></thead><tbody id="prodrows"></tbody></table>
     </div>
+    <h3>Verbrauchserkennung des SolMate</h3>
+    <div class="card prod" id="sbcard"><div class="prodsum" id="sbsum">–</div><div id="sbbody"></div></div>
     <h3>Öffnen</h3>
     <div class="quick">
       <a class="qbtn" href="/haus"><b data-icon="home"></b>HOME-Übersicht</a>
@@ -1046,7 +1053,7 @@ function showView(v) {
   try { localStorage.setItem("view", v); } catch (e) { /* privater Modus */ }
   syncDoorCam();
   loadEnergy();
-  if (v === "energy") loadProduction();
+  if (v === "energy") { loadProduction(); loadSolbrain(); }
 }
 
 async function loadHome() {
@@ -1074,6 +1081,25 @@ $("en_boostbtn").onclick = async () => {
   try { renderEnergyMini(await api("/api/boost", on ? { watts: 0, minutes: 0 } : {})); toast(on ? "Boost beendet" : "Boost gestartet"); }
   catch (e) { toast("Fehler: " + e.message); }
 };
+// --- Verbrauchserkennung (SolBrain) ---
+async function loadSolbrain() {
+  let h;
+  try { h = await api("/api/home"); } catch (e) { $("sbsum").textContent = "Keine Daten"; return; }
+  const sb = h.solbrain;
+  if (!sb) { $("sbsum").textContent = "Wird abgefragt …"; $("sbbody").innerHTML = ""; return; }
+  if (sb.error && !sb.meters.length) { $("sbsum").textContent = "SolMate liefert keine Referenzzähler: " + sb.error; $("sbbody").innerHTML = ""; return; }
+  const W0 = (v) => v == null ? "–" : `${Math.round(v)} W`;
+  const rel = sb.reliable === true ? `<span class="sbok">zuverlässig</span>` : sb.reliable === false ? `<span class="sbbad">nicht zuverlässig</span>` : "unbekannt";
+  $("sbsum").innerHTML = `SolMate meldet: ${rel}`;
+  let html = `<div class="sbrow"><span>SolMate gibt ab</span><b>${W0(sb.inject_w)}</b></div>` +
+    `<div class="sbrow"><span>Steckdosen messen</span><b>${W0(sb.plugs_w)}</b></div>` +
+    `<div class="sbrow"><span>Abweichung</span><b>${sb.deviation_w == null ? "–" : (sb.deviation_w > 0 ? "+" : "") + sb.deviation_w + " W"}</b></div>`;
+  if (sb.hour) html += `<div class="sbrow"><span>Ø letzte Stunde</span><b>${W0(sb.hour.inject_w)} / ${W0(sb.hour.plugs_w)}</b></div>`;
+  html += sb.meters.map(m => `<div class="sbrow"><span>${m.has_data ? "✅" : "❌"} ${esc(m.name)}</span><span>${m.has_data ? W0(m.power_w) : "keine Daten im SolMate"}</span></div>`).join("");
+  if (sb.issues.length) html += `<ul class="sbissues">${sb.issues.map(i => `<li>${esc(i)}</li>`).join("")}</ul>`;
+  html += `<div class="sbnote">Der SolMate erkennt den Verbrauch über diese Steckdosen. Er gibt nie mehr ab als die eingestellten Grenzen und sein Akku erlauben – eine Abweichung ist deshalb nicht immer ein Fehler.</div>`;
+  $("sbbody").innerHTML = html;
+}
 // --- Erzeugung: Tage / Wochen / Monate ---
 let prodPeriod = "day";
 const MONTHS = ["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"];
@@ -1114,6 +1140,7 @@ $("prodseg").onclick = (ev) => {
 document.querySelectorAll("[data-icon]").forEach(el => { el.innerHTML = svg(el.dataset.icon); });
 loadHome();
 setInterval(() => { if (!document.hidden) { if (view === "energy") loadEnergy(); else loadHome(); } }, 4000);
+setInterval(() => { if (!document.hidden && view === "energy") loadSolbrain(); }, 30000);
 loadEnergy();
 setInterval(() => { if (!document.hidden && view === "home") loadEnergy(); }, 15000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) loadHome(); });

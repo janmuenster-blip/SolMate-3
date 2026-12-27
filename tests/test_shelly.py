@@ -193,3 +193,45 @@ async def test_shelly_cloud_fallback(tmp_path, monkeypatch):
             await home._session.close()
     finally:
         await server.close()
+
+
+async def test_solbrain_check(tmp_path):
+    """Verbrauchserkennung des SolMate: Referenzzähler mit den Steckdosen der App abgleichen."""
+    from solmate_os.models import LiveValues
+
+    cfg = Config()
+    cfg.home = HomeConfig.from_dict({"shelly": [
+        {"name": "TV", "host": "192.168.1.15", "role": "load"},
+        {"name": "Kühlschrank/Mikrowelle", "host": "192.168.1.16", "role": "load"},
+        {"name": "Kaffee", "host": "192.168.1.17", "role": "load"},
+    ]})
+    storage = Storage(tmp_path / "db")
+    sim = SimulatedSolMate(seed=1)
+
+    async def list_refmeters():
+        return [{"id": 19, "name": "Kühlschrank | Mikrowelle", "has_data": True, "ip_address": "192.168.1.16"},
+                {"id": 21, "name": "TV", "has_data": True, "ip_address": "192.168.1.15"},
+                {"id": 24, "name": "Thermomix", "has_data": False, "ip_address": "192.168.1.14"}]
+
+    sim.list_refmeters = list_refmeters
+    ctl = Controller(cfg, sim, storage)
+    home = HomeService(cfg, storage, ctl)
+    assert home.solbrain() is None  # noch nicht abgefragt
+    await home.poll_refmeters()
+    ctl.last_live = LiveValues(datetime.now(timezone.utc), 50.0, 70.0, -20.0, 40.0, raw={"solbrain_reliable": False})
+    home.shelly_state = {"TV": {"online": True, "power_w": 8.0}, "Kühlschrank/Mikrowelle": {"online": True, "power_w": 56.0}}
+    sb = home.solbrain()
+    assert sb["reliable"] is False and sb["inject_w"] == 70 and sb["plugs_w"] is None  # Thermomix ohne Wert
+    text = " ".join(sb["issues"])
+    assert "keine Daten von „Thermomix“" in text and "„Thermomix“ (192.168.1.14) ist im SolMate, aber nicht in der App" in text
+    assert "„Kaffee“ ist in der App, aber nicht als Referenzzähler" in text
+    assert [m["app_name"] for m in sb["meters"]] == ["Kühlschrank/Mikrowelle", "TV", None]
+
+    async def two_meters():
+        return (await list_refmeters())[:2]
+
+    sim.list_refmeters = two_meters
+    await home.poll_refmeters()
+    sb = home.solbrain()
+    assert sb["plugs_w"] == 64 and sb["deviation_w"] == 6
+    assert "summary" not in sb and home.summary()["solbrain"]["plugs_w"] == 64

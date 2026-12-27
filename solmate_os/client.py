@@ -214,6 +214,12 @@ class SolMateClient:
     async def get_live_values(self) -> LiveValues:
         return LiveValues.from_api(await self.request("live_values"))
 
+    async def list_refmeters(self) -> list[dict[str, Any]]:
+        """Referenzzähler (z. B. Shelly-Steckdosen), aus denen der SolMate den Verbrauch erkennt (SolBrain)."""
+        data = await self.request("list_refmeters") or {}
+        meters = data.get("refmeters") if isinstance(data, dict) else None
+        return [m for m in meters or [] if isinstance(m, dict)]
+
     async def get_injection_settings(self) -> InjectionSettings:
         raw = await self.request("get_injection_settings") or {}
 

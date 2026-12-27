@@ -229,6 +229,9 @@ class HomeService:
         self._task: asyncio.Task | None = None
         self._energy_cache: tuple[datetime, dict[str, Any]] | None = None
         self._production_cache: dict[str, tuple[datetime, dict[str, Any]]] = {}
+        self.refmeters: list[dict[str, Any]] | None = None   # Referenzzähler im SolMate (SolBrain)
+        self.refmeter_error: str | None = None
+        self._solbrain_samples: list[tuple[float, float, float]] = []  # (Zeit, SolMate-Abgabe, Summe Steckdosen)
 
     # --- Lebenszyklus -----------------------------------------------------------------------------
 
@@ -254,7 +257,7 @@ class HomeService:
             await self.ecoflow.stop()
 
     async def _run(self) -> None:
-        last_waste = last_forecast = last_eco = datetime.min
+        last_waste = last_forecast = last_eco = last_ref = datetime.min
         while True:
             now = datetime.now()
             try:
@@ -266,6 +269,9 @@ class HomeService:
                     await self.forecast.refresh(self._session, self.power_clock())
                     last_forecast = now
                 await self.poll_devices()
+                if now - last_ref > timedelta(minutes=10):
+                    last_ref = now
+                    await self.poll_refmeters()
                 if now - last_eco > timedelta(minutes=15):
                     last_eco = now
                     await self.poll_ecoflow_today()
@@ -603,6 +609,72 @@ class HomeService:
         self._energy_cache = (now, out)
         return out
 
+    # --- SolBrain: Verbrauchserkennung des SolMate prüfen ------------------------------------------
+
+    async def poll_refmeters(self) -> None:
+        """Referenzzähler aus dem SolMate lesen (alle 10 min)."""
+        backend = getattr(self.ctl, "backend", None)
+        if backend is None or not hasattr(backend, "list_refmeters"):
+            return
+        try:
+            self.refmeters = await backend.list_refmeters()
+            self.refmeter_error = None
+        except Exception as exc:  # SolMate offline, Route fehlt (ältere Firmware) …
+            self.refmeter_error = str(exc) or type(exc).__name__
+
+    @staticmethod
+    def _host(host: str) -> str:
+        return host.removeprefix("http://").removeprefix("https://").split("/")[0].split(":")[0]
+
+    def solbrain(self) -> dict[str, Any] | None:
+        """Vergleich: welche Steckdosen der SolMate kennt und ob er Daten von ihnen hat; Abgabe gegen Verbrauch."""
+        live = self.ctl.last_live if self.ctl is not None else None
+        if self.refmeters is None and self.refmeter_error is None:
+            return None
+        by_ip = {self._host(d.host): d for d in self.shelly_devices if d.role == "load"}
+        meters, issues = [], []
+        known: set[str] = set()
+        plugs_w = 0.0
+        plugs_ok = True
+        for m in self.refmeters or []:
+            dev = by_ip.get(str(m.get("ip_address") or ""))
+            st = self.shelly_state.get(dev.name, {}) if dev else {}
+            if dev:
+                known.add(dev.name)
+            power = st.get("power_w") if st.get("online") else None
+            if power is None:
+                plugs_ok = False
+            else:
+                plugs_w += power
+            meters.append({"name": m.get("name"), "app_name": dev.name if dev else None, "has_data": bool(m.get("has_data")),
+                           "ip": m.get("ip_address"), "power_w": power})
+            if not m.get("has_data"):
+                issues.append(f"SolMate bekommt keine Daten von „{m.get('name')}“ ({m.get('ip_address')})")
+            if dev is None:
+                issues.append(f"„{m.get('name')}“ ({m.get('ip_address')}) ist im SolMate, aber nicht in der App")
+        for d in self.shelly_devices:
+            if d.role == "load" and d.name not in known:
+                issues.append(f"„{d.name}“ ist in der App, aber nicht als Referenzzähler im SolMate")
+        reliable = bool(live.raw.get("solbrain_reliable")) if live is not None and "solbrain_reliable" in live.raw else None
+        inject = live.inject_w if live is not None else None
+        now = datetime.now().timestamp()
+        if inject is not None and plugs_ok and meters:
+            if not self._solbrain_samples or now - self._solbrain_samples[-1][0] >= 60:
+                self._solbrain_samples.append((now, max(0.0, inject), plugs_w))
+        self._solbrain_samples = [x for x in self._solbrain_samples if now - x[0] <= 3600]
+        hour = None
+        if len(self._solbrain_samples) >= 5:
+            n = len(self._solbrain_samples)
+            hour = {"inject_w": round(sum(x[1] for x in self._solbrain_samples) / n),
+                    "plugs_w": round(sum(x[2] for x in self._solbrain_samples) / n), "samples": n}
+        return {
+            "reliable": reliable, "error": self.refmeter_error, "meters": meters, "issues": issues,
+            "inject_w": round(inject) if inject is not None else None,
+            "plugs_w": round(plugs_w) if plugs_ok and meters else None,
+            "deviation_w": round(max(0.0, inject) - plugs_w) if inject is not None and plugs_ok and meters else None,
+            "hour": hour,
+        }
+
     # --- Erzeugung: Tages-, Wochen- und Monatsübersicht ------------------------------------------
 
     PERIODS = {"day": 14, "week": 8, "month": 12}
@@ -812,6 +884,7 @@ class HomeService:
             "ecoflow_today": self.eco_today,
             "ecoflow_devices": self._ecoflow_devices(energy),
             "consumers": self._consumers(energy),
+            "solbrain": self.solbrain(),
         }
 
     @property

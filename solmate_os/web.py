@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import os
+import signal
 import hmac
 from datetime import date, timedelta
 from pathlib import Path
 
 from aiohttp import web
 
+from . import credentials
 from .client import SolMateError
 from .controller import Controller
 from .smarthome.hub import HomeHub, PinRequired
@@ -49,11 +52,17 @@ button{background:#5b9cf0;color:#fff;border:0;font-weight:600}p{color:#ef6b6b;te
 
 
 def _login_page(error: str, nxt: str) -> str:
-    nxt = nxt if nxt in ("/", "/haus", "/smarthome") else "/"
+    nxt = nxt if nxt in ("/", "/haus", "/smarthome", "/zugang") else "/"
     return LOGIN_PAGE.replace("__ERROR__", error).replace("__NEXT__", nxt)
 
 
-def create_app(ctl: Controller, home=None, smarthome: HomeHub | None = None) -> web.Application:
+def _restart_soon() -> None:
+    """Dienst sauber beenden – launchd/systemd starten ihn neu (KeepAlive / Restart)."""
+    asyncio.get_running_loop().call_later(1.0, os.kill, os.getpid(), signal.SIGTERM)
+
+
+def create_app(ctl: Controller, home=None, smarthome: HomeHub | None = None, *,
+               env_path: Path | None = None, restart=_restart_soon) -> web.Application:
     routes = web.RouteTableDef()
     pin = ctl.cfg.pin
 
@@ -65,7 +74,7 @@ def create_app(ctl: Controller, home=None, smarthome: HomeHub | None = None) -> 
             if not (by_cookie or by_header):
                 if request.path.startswith("/api/"):
                     raise web.HTTPUnauthorized(text="PIN erforderlich")
-                raise web.HTTPFound("/login?next=/haus" if request.path == "/haus" else "/login")
+                raise web.HTTPFound(f"/login?next={request.path}" if request.path in ("/haus", "/smarthome", "/zugang") else "/login")
         response = await handler(request)
         if request.path.startswith("/api/") and not response.prepared:  # Livebild ist schon unterwegs
             response.headers["Cache-Control"] = "no-store"
@@ -365,6 +374,67 @@ def create_app(ctl: Controller, home=None, smarthome: HomeHub | None = None) -> 
         except IntegrationError:
             pass  # Kamera nicht erreichbar – Verbindung endet, die App zeigt das an
         return resp
+
+    # --- Zugangsdaten vom iPhone eintragen (/zugang) -------------------------------------------------
+    env_file = env_path or credentials.ENV_FILE
+
+    @routes.get("/zugang")
+    async def zugang_page(_: web.Request) -> web.FileResponse:
+        return web.FileResponse(STATIC / "zugang.html", headers={"Cache-Control": "no-cache"})
+
+    async def json_body(req: web.Request) -> dict:
+        if req.content_type != "application/json":  # schützt vor Formularen fremder Seiten
+            raise web.HTTPBadRequest(text="JSON erwartet")
+        try:
+            body = await req.json()
+        except Exception:  # noqa: BLE001
+            raise web.HTTPBadRequest(text="JSON erwartet")
+        if not isinstance(body, dict):
+            raise web.HTTPBadRequest(text="JSON-Objekt erwartet")
+        return body
+
+    def cred_status() -> dict:
+        st = credentials.status(env_file)
+        return {"pin_set": bool(pin), "fields": [
+            {"name": n, "label": label, "secret": secret, "set": st[n]} for n, (label, secret) in credentials.FIELDS.items()]}
+
+    @routes.get("/api/credentials")
+    async def cred_list(_: web.Request) -> web.Response:
+        return web.json_response(cred_status())
+
+    @routes.post("/api/credentials")
+    async def cred_save(req: web.Request) -> web.Response:
+        if not pin:
+            raise web.HTTPForbidden(text="Erst eine PIN für die App festlegen")
+        body = await json_body(req)
+        try:
+            credentials.save(str(body.get("name", "")), str(body.get("value", "")), env_file)
+        except credentials.CredentialError as exc:
+            raise web.HTTPBadRequest(text=str(exc))
+        ctl.event("info", f"Zugangsdaten gespeichert: {credentials.FIELDS[body['name']][0]}")
+        return web.json_response(cred_status())
+
+    @routes.post("/api/credentials/pin")
+    async def cred_pin(req: web.Request) -> web.Response:
+        if pin:  # eine bestehende PIN lässt sich hier nicht ändern
+            raise web.HTTPForbidden(text="Die App hat schon eine PIN")
+        body = await json_body(req)
+        try:
+            credentials.save(credentials.PIN_NAME, str(body.get("pin", "")), env_file)
+        except credentials.CredentialError as exc:
+            raise web.HTTPBadRequest(text=str(exc))
+        ctl.event("info", "App-PIN festgelegt – Dienst startet neu")
+        restart()
+        return web.json_response({"ok": True, "restart": True})
+
+    @routes.post("/api/restart")
+    async def restart_service(req: web.Request) -> web.Response:
+        if not pin:
+            raise web.HTTPForbidden(text="Neustart über die App nur mit PIN")
+        await json_body(req)
+        ctl.event("info", "Neustart über die App")
+        restart()
+        return web.json_response({"ok": True})
 
     app = web.Application(middlewares=[auth])
     app.add_routes(routes)

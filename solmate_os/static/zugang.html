@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#2b2346">
+<link rel="apple-touch-icon" href="/icon-180.png">
+<title>Zugangsdaten</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body { margin: 0; min-height: 100vh; color: #fff; font: 16px/1.4 -apple-system, system-ui, sans-serif;
+         background: #2b2346; padding: calc(env(safe-area-inset-top) + 16px) 16px calc(env(safe-area-inset-bottom) + 24px); }
+  body::before { content: ""; position: fixed; top: 0; left: 0; right: 0; bottom: 0; z-index: -1;
+                 background: linear-gradient(160deg, #5a3a2c 0%, #4a2b3c 40%, #2b2346 75%, #141a33 100%); }
+  main { max-width: 560px; margin: 0 auto; }
+  h1 { font-size: 30px; margin: 4px 0 4px; }
+  .muted { color: rgba(255,255,255,.75); font-size: 14px; }
+  .card { background: rgba(255,255,255,.14); border-radius: 18px; padding: 14px; margin: 14px 0;
+          -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); }
+  .field { padding: 10px 0; border-top: 1px solid rgba(255,255,255,.15); }
+  .field:first-child { border-top: 0; }
+  .row { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+  .ok { color: #30d158; font-weight: 700; font-size: 13px; white-space: nowrap; }
+  .no { color: rgba(255,255,255,.6); font-size: 13px; white-space: nowrap; }
+  form { display: flex; gap: 8px; margin-top: 8px; }
+  input { flex: 1; min-width: 0; font: inherit; padding: 11px 12px; border-radius: 12px; border: 0;
+          background: rgba(255,255,255,.92); color: #1d2330; }
+  button { font: inherit; font-weight: 600; padding: 11px 14px; border-radius: 12px; border: 0;
+           background: #fff; color: #1d2330; cursor: pointer; }
+  button.wide { width: 100%; margin-top: 10px; }
+  .msg { min-height: 22px; font-size: 14px; margin-top: 6px; }
+  .err { color: #ffd60a; }
+  a { color: #fff; }
+</style>
+</head>
+<body>
+<main>
+  <a href="/smarthome">‹ Zuhause</a>
+  <h1>Zugangsdaten</h1>
+  <div class="muted">Passwörter und Schlüssel für die Anbindungen. Sie werden nur auf diesem Rechner gespeichert
+    (nur für deinen Benutzer lesbar) und hier nie wieder angezeigt.</div>
+
+  <section class="card" id="pinbox" hidden>
+    <b>Zuerst eine PIN für die App festlegen</b>
+    <div class="muted">Danach fragt die App auf jedem Gerät einmal nach dieser PIN – so kann niemand anderes im WLAN
+      Zugangsdaten eintragen oder die App bedienen. 4 bis 8 Ziffern.</div>
+    <form id="pinform"><input id="pin" type="password" inputmode="numeric" autocomplete="new-password" placeholder="Neue PIN">
+      <button>Festlegen</button></form>
+    <div class="msg" id="pinmsg"></div>
+  </section>
+
+  <section class="card" id="fields" hidden></section>
+  <section class="card" id="restartbox" hidden>
+    <div class="muted">Neue Zugangsdaten gelten nach einem Neustart des Dienstes (dauert etwa 30 Sekunden).</div>
+    <button class="wide" id="restart">Dienst neu starten</button>
+    <div class="msg" id="restartmsg"></div>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+function esc(t) { const d = document.createElement("div"); d.textContent = t == null ? "" : t; return d.innerHTML; }
+async function api(path, body) {
+  const res = await fetch(path, body ? { method: "POST", headers: { "Content-Type": "application/json" },
+                                         body: JSON.stringify(body) } : { cache: "no-store" });
+  if (res.status === 401) { location.href = "/login?next=/zugang"; throw new Error("PIN erforderlich"); }
+  if (!res.ok) throw new Error(await res.text());
+  return res.json();
+}
+let changed = false;
+function render(st) {
+  $("pinbox").hidden = st.pin_set;
+  $("fields").hidden = !st.pin_set;
+  $("restartbox").hidden = !st.pin_set;
+  if (!st.pin_set) return;
+  $("fields").innerHTML = st.fields.map(f => `
+    <div class="field">
+      <div class="row"><span>${esc(f.label)}</span>${f.set ? '<span class="ok">✓ gesetzt</span>' : '<span class="no">fehlt</span>'}</div>
+      <form data-name="${f.name}"><input type="${f.secret ? "password" : "text"}" autocomplete="off" autocapitalize="off"
+        spellcheck="false" placeholder="${f.set ? "Neuen Wert eintragen" : "Wert eintragen"}"><button>Speichern</button></form>
+      <div class="msg"></div>
+    </div>`).join("");
+}
+$("fields").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const form = ev.target, input = form.querySelector("input"), msg = form.nextElementSibling;
+  if (!input.value.trim()) return;
+  try {
+    const st = await api("/api/credentials", { name: form.dataset.name, value: input.value });
+    input.value = ""; changed = true; render(st);
+    $("restartmsg").textContent = "Gespeichert. Zum Übernehmen jetzt neu starten.";
+  } catch (e) { msg.className = "msg err"; msg.textContent = e.message; }
+});
+$("pinform").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  try {
+    await api("/api/credentials/pin", { pin: $("pin").value });
+    $("pinmsg").textContent = "PIN gespeichert. Die App startet neu – gleich mit der neuen PIN anmelden …";
+    setTimeout(() => { location.href = "/login?next=/zugang"; }, 35000);
+  } catch (e) { $("pinmsg").className = "msg err"; $("pinmsg").textContent = e.message; }
+});
+$("restart").onclick = async () => {
+  try {
+    await api("/api/restart", {});
+    $("restartmsg").className = "msg";
+    $("restartmsg").textContent = "Startet neu … die Seite lädt in etwa 35 Sekunden neu.";
+    setTimeout(() => location.reload(), 35000);
+  } catch (e) { $("restartmsg").className = "msg err"; $("restartmsg").textContent = e.message; }
+};
+api("/api/credentials").then(render).catch(e => { $("pinmsg").textContent = e.message; $("pinbox").hidden = false; });
+</script>
+</body>
+</html>

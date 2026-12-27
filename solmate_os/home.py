@@ -19,7 +19,7 @@ from .config import Config, HomeDevice
 from .ecoflow import EcoFlowClient, _find
 from .ecoflow_history import today as ecoflow_today
 from .forecast import SimulatedForecast, SolarForecast
-from .shelly import ShellyClient, ShellyDevice
+from .shelly import ShellyClient, ShellyCloud, ShellyDevice, parse_any
 from .storage import Storage
 from .tariff import integrate
 from .tariff import summary as tariff_summary
@@ -214,6 +214,11 @@ class HomeService:
         self.sim_shelly = SimulatedShelly() if self.simulated and not self.home.shelly else None
         self.shelly_devices = self.sim_shelly.devices if self.sim_shelly else list(self.home.shelly)
         self.shelly_clients = {d.name: ShellyClient(d) for d in self.shelly_devices}
+        # Shelly Cloud als Ersatzweg, wenn die Steckdosen lokal nicht erreichbar sind (Rechner unterwegs)
+        self.shelly_cloud = (ShellyCloud(self.home.shelly_cloud_server, self.home.shelly_cloud_key)
+                             if self.home.shelly_cloud_server and self.home.shelly_cloud_key and not self.sim_shelly
+                             else None)
+        self._shelly_local_retry: dict[str, float] = {}  # Name → monotonic-Zeit des nächsten lokalen Versuchs
         self.shelly_state: dict[str, dict[str, Any]] = {}
         self._shelly_task: asyncio.Task | None = None
         self.eco_today: dict[str, Any] | None = None
@@ -364,7 +369,7 @@ class HomeService:
                 if self.sim_shelly:
                     self.shelly_state.setdefault(name, {})["switch_on"] = on
                 else:
-                    await self.shelly_clients[name].set_switch(self._session, on)
+                    await self._shelly_switch(d, on)
                     self.shelly_state.setdefault(name, {})["switch_on"] = on
                 self._log_switch(name, on)
                 return
@@ -407,22 +412,90 @@ class HomeService:
             await self.poll_shelly()
             await asyncio.sleep(self.home.shelly_interval_s)
 
+    LOCAL_RETRY_S = 300.0  # unterwegs: lokal nur alle 5 min erneut versuchen, sonst gleich über die Cloud
+
+    async def _shelly_local(self, dev: ShellyDevice) -> dict[str, Any]:
+        client = self.shelly_clients[dev.name]
+        if self.shelly_cloud is None:
+            return await client.read(self._session)
+        # Mit Cloud als Ersatz: lokal kurz warten, damit unterwegs nicht jede Steckdose 20 s hängt
+        return await asyncio.wait_for(client.read(self._session), timeout=4)
+
+    async def _shelly_switch(self, dev: ShellyDevice, on: bool) -> None:
+        via_cloud = self.shelly_state.get(dev.name, {}).get("via") == "cloud"
+        if not via_cloud or self.shelly_cloud is None:
+            try:
+                if self.shelly_cloud is None:
+                    await self.shelly_clients[dev.name].set_switch(self._session, on)
+                else:
+                    await asyncio.wait_for(self.shelly_clients[dev.name].set_switch(self._session, on), timeout=4)
+                return
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                if self.shelly_cloud is None:
+                    raise
+        await self.shelly_cloud.devices(self._session, asyncio.get_running_loop().time())
+        cid = self.shelly_cloud.find_id(dev)
+        if cid is None:
+            raise RuntimeError(f"„{dev.name}“ ist lokal nicht erreichbar und nicht in der Shelly Cloud")
+        await self.shelly_cloud.set_switch(self._session, cid, on)
+
     async def poll_shelly(self) -> None:
-        """Shelly-Messgeräte im Heimnetz abfragen (schnell, lokal; Standard alle 10 s)."""
+        """Shelly-Messgeräte abfragen: lokal im Heimnetz (Standard alle 10 s), sonst über die Shelly Cloud."""
         now = self.power_clock()
+        mono = asyncio.get_running_loop().time()
+        missing: dict[str, str] = {}
         for dev in self.shelly_devices:
+            if self.shelly_cloud is not None and self._shelly_local_retry.get(dev.name, 0.0) > mono:
+                missing[dev.name] = "lokal nicht erreichbar"
+                continue
             try:
                 if self.sim_shelly:
                     data = self.sim_shelly.read(dev.name, now)
                 else:
-                    data = await self.shelly_clients[dev.name].read(self._session)
-                self.shelly_state[dev.name] = {**data, "online": True, "error": None, "updated": now.isoformat()}
-                self.storage.add_shelly_sample(now, dev.name, data["power_w"])
+                    data = await self._shelly_local(dev)
+                self._shelly_local_retry.pop(dev.name, None)
+                self._store_shelly(dev, data, now, "local")
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
-                old = self.shelly_state.get(dev.name, {})
-                self.shelly_state[dev.name] = {**old, "online": False, "error": f"{dev.name}: {exc or type(exc).__name__}"}
+                missing[dev.name] = f"{exc or type(exc).__name__}"
+                if self.shelly_cloud is not None:
+                    self._shelly_local_retry[dev.name] = mono + self.LOCAL_RETRY_S
+        if missing and self.shelly_cloud is not None:
+            try:
+                await self.shelly_cloud.devices(self._session, mono)
+                status = await self.shelly_cloud.all_status(self._session)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                status = {}
+                for name in missing:
+                    missing[name] += f"; Cloud: {exc or type(exc).__name__}"
+            for dev in self.shelly_devices:
+                if dev.name not in missing:
+                    continue
+                cid = self.shelly_cloud.find_id(dev)
+                st = status.get(cid) if cid else None
+                if st is None:
+                    missing[dev.name] += "; nicht in der Shelly Cloud" if status else ""
+                    continue
+                if (st.get("cloud") or {}).get("connected") is False:
+                    missing[dev.name] += "; Cloud: Gerät offline"
+                    continue
+                try:
+                    self._store_shelly(dev, parse_any(dev, st), now, "cloud")
+                    missing.pop(dev.name)
+                except ValueError as exc:
+                    missing[dev.name] += f"; Cloud: {exc}"
+        for name, err in missing.items():
+            old = self.shelly_state.get(name, {})
+            self.shelly_state[name] = {**old, "online": False, "error": f"{name}: {err}"}
+
+    def _store_shelly(self, dev: ShellyDevice, data: dict[str, Any], now: datetime, via: str) -> None:
+        self.shelly_state[dev.name] = {**data, "online": True, "error": None, "updated": now.isoformat(), "via": via}
+        self.storage.add_shelly_sample(now, dev.name, data["power_w"])
 
     @staticmethod
     def _plug_name(dev: HomeDevice) -> str:

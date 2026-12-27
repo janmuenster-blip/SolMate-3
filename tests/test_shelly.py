@@ -134,3 +134,62 @@ def test_switch_state_parsing():
     assert switch_state({"switch:0": {"output": False, "apower": 0}}) is False
     assert switch_state({"relays": [{"ison": True}]}) is True
     assert switch_state(PRO_3EM) is None
+
+
+async def test_shelly_cloud_fallback(tmp_path, monkeypatch):
+    """Rechner unterwegs: Steckdosen lokal nicht erreichbar → Messwerte und Schalten über die Shelly Cloud."""
+    calls = []
+
+    async def device_list(req):
+        form = await req.post()
+        assert form["auth_key"] == "geheim"
+        return web.json_response({"isok": True, "data": {"devices": {
+            "aa01": {"name": "Wasserkocher / Toaster", "ip": "192.168.1.13"},
+            "bb02": {"name": "Kühlschrank", "ip": "192.168.1.16"},
+            "cc03": {"name": "Poollicht", "ip": "192.168.1.78"}}}})
+
+    async def all_status(req):
+        return web.json_response({"isok": True, "data": {"devices_status": {
+            "aa01": {"switch:0": {"output": True, "apower": 1850.0}, "cloud": {"connected": True}},
+            "bb02": {"switch:0": {"output": True, "apower": 56.8}},
+            "cc03": {"switch:0": {"output": False, "apower": 0}}}}})
+
+    async def control(req):
+        form = await req.post()
+        calls.append((form["id"], form["channel"], form["turn"]))
+        return web.json_response({"isok": True, "data": {}})
+
+    app = web.Application()
+    app.router.add_post("/interface/device/list", device_list)
+    app.router.add_post("/device/all_status", all_status)
+    app.router.add_post("/device/relay/control", control)
+    server = TestServer(app)
+    await server.start_server()
+    monkeypatch.setenv("SHELLY_CLOUD_SERVER", f"http://127.0.0.1:{server.port}")
+    monkeypatch.setenv("SHELLY_CLOUD_KEY", "geheim")
+    try:
+        cfg = Config()
+        cfg.home = HomeConfig.from_dict({"shelly": [
+            # lokal nicht erreichbar (Port 1 lehnt sofort ab); Zuordnung über Name bzw. feste cloud_id
+            {"name": "Wasserkocher/Toaster", "host": "127.0.0.1:1", "role": "load", "switchable": True},
+            {"name": "Kühlschrank/Mikrowelle", "host": "127.0.0.1:1", "role": "load", "cloud_id": "bb02"},
+        ]})
+        storage = Storage(tmp_path / "db")
+        home = HomeService(cfg, storage, Controller(cfg, SimulatedSolMate(seed=1), storage))
+        assert home.shelly_cloud is not None
+        home._session = aiohttp.ClientSession()
+        try:
+            await home.poll_shelly()
+            st = home.shelly_state
+            assert st["Wasserkocher/Toaster"]["via"] == "cloud" and st["Wasserkocher/Toaster"]["power_w"] == 1850.0
+            assert st["Kühlschrank/Mikrowelle"]["online"] and st["Kühlschrank/Mikrowelle"]["power_w"] == 56.8
+            assert "Poollicht" not in st  # nicht konfiguriert → wird übergangen
+            await home.set_plug("Wasserkocher/Toaster", False)
+            assert calls == [("aa01", "0", "off")]
+            # Beim nächsten Durchlauf wird lokal 5 min nicht erneut versucht
+            await home.poll_shelly()
+            assert st["Wasserkocher/Toaster"]["online"]
+        finally:
+            await home._session.close()
+    finally:
+        await server.close()

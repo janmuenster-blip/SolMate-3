@@ -96,6 +96,8 @@ class HomeConfig:
     devices: list[HomeDevice] = field(default_factory=list)
     shelly: list[ShellyDevice] = field(default_factory=list)
     shelly_interval_s: float = 10.0
+    shelly_cloud_server: str | None = None   # Shelly Cloud, wenn der Rechner nicht im Heimnetz ist
+    shelly_cloud_key: str | None = None      # nur aus der Umgebung (SHELLY_CLOUD_KEY), nie aus der Datei
     waste_types: list[WasteType] = field(default_factory=lambda: list(DEFAULT_TYPES))
     waste_ics_urls: list[str] = field(default_factory=list)
     waste_ics_files: list[Path] = field(default_factory=list)
@@ -132,7 +134,10 @@ class HomeConfig:
                 os.environ.get(d["password_env"]) if d.get("password_env") else d.get("password"),
                 bool(d.get("invert", False)),
                 bool(d.get("switchable", False)),
+                str(d["cloud_id"]) if d.get("cloud_id") else None,
             ))
+        h.shelly_cloud_server = os.environ.get("SHELLY_CLOUD_SERVER") or data.get("shelly_cloud_server")
+        h.shelly_cloud_key = os.environ.get("SHELLY_CLOUD_KEY")
 
         w = data.get("waste", {})
         names = {t.key: t for t in DEFAULT_TYPES}

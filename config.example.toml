@@ -152,6 +152,12 @@ interval_s = 60              # wie oft die EcoFlow-Geräte abgefragt werden
 # role = "grid"
 # invert = false              # true, falls Bezug als Einspeisung angezeigt wird (Wandler falsch herum)
 # password_env = "SHELLY_PASSWORD"   # nur falls im Shelly ein Passwort gesetzt ist (Umgebungsvariable)
+# cloud_id = "d0cf13c7fc24"   # optional: Geräte-ID in der Shelly Cloud (sonst automatisch über die IP)
+#
+# Unterwegs (Rechner nicht im Heimnetz): Messwerte und Schalten über die Shelly Cloud. In
+# ~/.config/solmate-os/env eintragen (Shelly-App → Einstellungen → Benutzereinstellungen → Autorisierungs-Cloud-Schlüssel):
+#   SHELLY_CLOUD_SERVER=shelly-xx-eu.shelly.cloud
+#   SHELLY_CLOUD_KEY=…
 #
 # [[home.shelly]]
 # name = "Waschmaschine"

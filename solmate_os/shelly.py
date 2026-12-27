@@ -1,4 +1,5 @@
-"""Shelly-Strommessung über die lokale HTTP-Schnittstelle (ohne Cloud, ohne Schlüssel).
+"""Shelly-Strommessung über die lokale HTTP-Schnittstelle – und, wenn der Rechner nicht im Heimnetz ist,
+über die Shelly Cloud (``SHELLY_CLOUD_SERVER`` + ``SHELLY_CLOUD_KEY`` aus der Shelly-App).
 
 Unterstützt werden alle Generationen:
 
@@ -28,6 +29,7 @@ class ShellyDevice:
     password: str | None = None
     invert: bool = False
     switchable: bool = False  # in der HOME-App schaltbar (bewusst freischalten, z. B. nicht beim Kühlschrank)
+    cloud_id: str | None = None  # Geräte-ID in der Shelly Cloud; leer = über die IP automatisch zuordnen
 
 
 def _num(value: Any) -> float | None:
@@ -71,6 +73,88 @@ def parse_gen1(status: dict[str, Any]) -> dict[str, Any]:
     raise ValueError("keine Leistungsmessung gefunden")
 
 
+def finish(device: ShellyDevice, status: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
+    """Schaltzustand ergänzen, Vorzeichen (invert, Verbraucher immer positiv) und Rundung."""
+    result["switch_on"] = switch_state(status)
+    if device.invert:
+        result["power_w"] = -result["power_w"]
+        result["phases_w"] = [-p for p in result["phases_w"]]
+    if device.role == "load":
+        result["power_w"] = abs(result["power_w"])
+    result["power_w"] = round(result["power_w"], 1)
+    result["phases_w"] = [round(p, 1) for p in result["phases_w"]]
+    return result
+
+
+def parse_any(device: ShellyDevice, status: dict[str, Any]) -> dict[str, Any]:
+    """Status gleich welcher Generation (so liefert ihn auch die Cloud)."""
+    try:
+        result = parse_gen2(status)
+    except ValueError:
+        result = parse_gen1(status)
+    return finish(device, status, result)
+
+
+class ShellyCloudError(RuntimeError):
+    pass
+
+
+class ShellyCloud:
+    """Shelly Cloud Control API: alle Geräte mit einer Abfrage, Schalten über die Cloud.
+
+    Die Cloud erlaubt etwa eine Anfrage pro Sekunde; deshalb ein Abruf für alle Geräte und die Geräteliste
+    (ID ↔ Name/IP) nur stündlich.
+    """
+
+    LIST_MAX_AGE_S = 3600
+
+    def __init__(self, server: str, key: str):
+        server = server.strip().rstrip("/")
+        # nur zum Testen gegen einen lokalen Nachbau: http://… bleibt so; sonst immer HTTPS
+        self.base = server if server.startswith("http://127.0.0.1") else f"https://{server.removeprefix('https://')}"
+        self.key = key.strip()
+        self._list: dict[str, dict[str, Any]] = {}
+        self._list_at = 0.0
+
+    async def _post(self, session: aiohttp.ClientSession, path: str, **data: Any) -> Any:
+        async with session.post(f"{self.base}/{path}", data={"auth_key": self.key, **data}) as resp:
+            resp.raise_for_status()
+            body = await resp.json(content_type=None)
+        if not body.get("isok"):
+            raise ShellyCloudError(f"Shelly Cloud: {body.get('errors') or 'Fehler'}")
+        return body.get("data") or {}
+
+    async def devices(self, session: aiohttp.ClientSession, now: float) -> dict[str, dict[str, Any]]:
+        """Geräteliste (ID → name, ip, type), stündlich neu."""
+        if not self._list or now - self._list_at > self.LIST_MAX_AGE_S:
+            data = await self._post(session, "interface/device/list")
+            devs = data.get("devices") or {}
+            self._list = {k: v for k, v in devs.items() if isinstance(v, dict)} if isinstance(devs, dict) else {}
+            self._list_at = now
+        return self._list
+
+    async def all_status(self, session: aiohttp.ClientSession) -> dict[str, dict[str, Any]]:
+        data = await self._post(session, "device/all_status")
+        return {k: v for k, v in (data.get("devices_status") or {}).items() if isinstance(v, dict)}
+
+    async def set_switch(self, session: aiohttp.ClientSession, cloud_id: str, on: bool) -> None:
+        await self._post(session, "device/relay/control", id=cloud_id, channel=0, turn="on" if on else "off")
+
+    def find_id(self, device: ShellyDevice) -> str | None:
+        """Cloud-ID eines Geräts: aus der Config, sonst über die IP (oder den Namen) in der Geräteliste."""
+        if device.cloud_id:
+            return device.cloud_id
+        host = device.host.removeprefix("http://").removeprefix("https://").split("/")[0].split(":")[0]
+        for cid, info in self._list.items():
+            if info.get("ip") == host:
+                return cid
+        norm = lambda t: "".join(ch for ch in str(t).lower() if ch.isalnum())  # noqa: E731
+        for cid, info in self._list.items():
+            if norm(info.get("name", "")) == norm(device.name):
+                return cid
+        return None
+
+
 class ShellyClient:
     def __init__(self, device: ShellyDevice):
         self.device = device
@@ -104,15 +188,7 @@ class ShellyClient:
                 resp.raise_for_status()
                 status = await resp.json(content_type=None)
                 result = parse_gen1(status)
-        result["switch_on"] = switch_state(status)
-        if self.device.invert:
-            result["power_w"] = -result["power_w"]
-            result["phases_w"] = [-p for p in result["phases_w"]]
-        if self.device.role == "load":
-            result["power_w"] = abs(result["power_w"])
-        result["power_w"] = round(result["power_w"], 1)
-        result["phases_w"] = [round(p, 1) for p in result["phases_w"]]
-        return result
+        return finish(self.device, status, result)
 
     async def set_switch(self, session: aiohttp.ClientSession, on: bool) -> None:
         """Steckdose schalten: Gen2+ ``/rpc/Switch.Set``, Gen1 ``/relay/0``."""

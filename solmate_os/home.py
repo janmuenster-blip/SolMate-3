@@ -223,6 +223,7 @@ class HomeService:
         self._session: aiohttp.ClientSession | None = None
         self._task: asyncio.Task | None = None
         self._energy_cache: tuple[datetime, dict[str, Any]] | None = None
+        self._production_cache: dict[str, tuple[datetime, dict[str, Any]]] = {}
 
     # --- Lebenszyklus -----------------------------------------------------------------------------
 
@@ -528,6 +529,91 @@ class HomeService:
             }
         self._energy_cache = (now, out)
         return out
+
+    # --- Erzeugung: Tages-, Wochen- und Monatsübersicht ------------------------------------------
+
+    PERIODS = {"day": 14, "week": 8, "month": 12}
+
+    def _bucket_start(self, period: str, t: datetime) -> datetime:
+        d = t.replace(hour=0, minute=0, second=0, microsecond=0)
+        if period == "week":
+            return d - timedelta(days=d.weekday())
+        if period == "month":
+            return d.replace(day=1)
+        return d
+
+    def _bucket_starts(self, period: str, now: datetime) -> list[datetime]:
+        cur = self._bucket_start(period, now)
+        out = [cur]
+        for _ in range(self.PERIODS[period] - 1):
+            if period == "day":
+                cur = (cur - timedelta(days=1)).replace(hour=0)
+            elif period == "week":
+                cur = (cur - timedelta(days=7)).replace(hour=0)
+            else:
+                cur = (cur - timedelta(days=1)).replace(day=1)
+            out.append(cur)
+        return [b.replace(tzinfo=None).astimezone() for b in reversed(out)]  # Sommer-/Winterzeit richtig
+
+    def production(self, period: str = "day") -> dict[str, Any]:
+        """Erzeugung je Tag (14), Woche (8) oder Monat (12): Solar, Abgabe ins Haus, Netzladung, Ersparnis.
+
+        Solar = PV aller eigenen Geräte (SolMate, Stream, PowerStream …). Ersparnis wie in der Kostenrechnung:
+        Wert der Abgabe zum Preis der Abgabezeit minus Kosten der Netzladung zum Preis der Ladezeit.
+        """
+        if period not in self.PERIODS:
+            raise ValueError("period muss day, week oder month sein")
+        now = self.power_clock()
+        cached = self._production_cache.get(period)
+        if cached and self.wall_clock() - cached[0] < timedelta(minutes=10):
+            return cached[1]
+        starts = self._bucket_starts(period, now)
+        since = starts[0]
+        st = self.storage
+        price = self.home.tariff.price_at
+
+        def split(rows: list[tuple[str, float]]) -> list[list[tuple[str, float]]]:
+            parts: list[list[tuple[str, float]]] = [[] for _ in starts]
+            i = 0
+            for ts, v in rows:
+                t = datetime.fromisoformat(ts)
+                while i + 1 < len(starts) and t >= starts[i + 1]:
+                    i += 1
+                parts[i].append((ts, v))
+            return parts
+
+        pv_series = [st.power_series("samples", "pv_w", since), st.power_series("stream_samples", "pv_w", since)]
+        out_series = [st.power_series("stream_samples", "feed_in_w", since)]
+        for dev in self.devices:
+            if self._is_plug(dev):
+                continue
+            pv_series.append(st.power_series("home_samples", "pv_w", since, dev.sn))
+            out_series.append(st.power_series("home_samples", "out_w", since, dev.sn))
+        solmate = split(st.power_series("samples", "inject_w", since))
+        pv_parts = [split(s) for s in pv_series]
+        out_parts = [split(s) for s in out_series]
+        buckets = []
+        for n, start in enumerate(starts):
+            solar_wh = sum(integrate(p[n])["pos_wh"] for p in pv_parts)
+            sm = integrate(solmate[n], price)
+            house_wh, house_ct = sm["pos_wh"], sm["pos_ct"]
+            for p in out_parts:
+                e = integrate(p[n], price)
+                house_wh += e["pos_wh"]
+                house_ct += e["pos_ct"]
+            buckets.append({
+                "start": start.date().isoformat(),
+                "solar_kwh": round(solar_wh / 1000, 2),
+                "house_kwh": round(house_wh / 1000, 2),
+                "charge_kwh": round(sm["neg_wh"] / 1000, 2),
+                "charge_eur": round(sm["neg_ct"] / 100, 2),
+                "saved_eur": round((house_ct - sm["neg_ct"]) / 100, 2),
+            })
+        total = {k: round(sum(b[k] for b in buckets), 2)
+                 for k in ("solar_kwh", "house_kwh", "charge_kwh", "charge_eur", "saved_eur")}
+        result = {"period": period, "buckets": buckets, "total": total, "simulated": self.simulated}
+        self._production_cache[period] = (self.wall_clock(), result)
+        return result
 
     def _batteries(self) -> list[dict[str, Any]]:
         out = []

@@ -116,6 +116,16 @@ def create_app(ctl: Controller, home=None, smarthome: HomeHub | None = None) -> 
             raise web.HTTPNotFound(text="Hausansicht nicht aktiv")
         return web.json_response(home.summary())
 
+    @routes.get("/api/production")
+    async def production(req: web.Request) -> web.Response:
+        if home is None:
+            raise web.HTTPNotFound(text="Hausansicht nicht aktiv")
+        try:
+            data = home.production(req.query.get("period", "day"))  # 10 min zwischengespeichert
+        except ValueError as exc:
+            raise web.HTTPBadRequest(text=str(exc))
+        return web.json_response(data)
+
     @routes.post("/api/home/meter")
     async def meter_reading(req: web.Request) -> web.Response:
         if home is None:

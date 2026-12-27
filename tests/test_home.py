@@ -1,3 +1,4 @@
+import pytest
 from datetime import date, datetime, timedelta, timezone
 
 from aiohttp.test_utils import TestClient, TestServer
@@ -410,3 +411,36 @@ async def test_home_energy_separates_grid_charging(tmp_path):
     assert round(e["own_wh"]) == 1000  # nur der Solaranteil
     c = home.summary()["tariff"]["today"]
     assert c["own_kwh"] == 1.0 and c["charge_kwh"] == 1.0 and c["saved_eur"] == 0.5  # 80 ct − 30 ct
+
+
+async def test_production_overview(tmp_path):
+    from solmate_os.models import LiveValues
+
+    cfg = Config()
+    cfg.home = HomeConfig.from_dict({"tariff": {"prices": [
+        {"from": "00:00", "to": "06:00", "ct_kwh": 30}, {"from": "06:00", "to": "24:00", "ct_kwh": 40}]}})
+    storage = Storage(tmp_path / "db")
+    ctl = Controller(cfg, SimulatedSolMate(seed=1), storage)
+    home = HomeService(cfg, storage, ctl)
+    today = home.power_clock().replace(hour=0, minute=0, second=0, microsecond=0)
+
+    def hour(day, h, pv, inject):
+        for m in range(61):
+            at = day + timedelta(hours=h, minutes=m)
+            storage.add_sample(LiveValues(at, pv, inject, pv - inject, 50.0, 25.0))
+
+    yesterday = (today - timedelta(days=1)).replace(hour=0)
+    hour(yesterday, 12, 500.0, 500.0)    # gestern 0,5 kWh Solar, direkt ins Haus
+    hour(today, 1, 0.0, -1000.0)        # heute nachts 1 kWh günstig geladen
+    hour(today, 8, 1000.0, 2000.0)      # heute 1 kWh Solar + 1 kWh aus dem Akku ins Haus
+    day = home.production("day")
+    assert len(day["buckets"]) == 14 and day["buckets"][-1]["start"] == today.date().isoformat()
+    t, y = day["buckets"][-1], day["buckets"][-2]
+    assert (t["solar_kwh"], t["house_kwh"], t["charge_kwh"], t["saved_eur"]) == (1.0, 2.0, 1.0, 0.5)
+    assert (y["solar_kwh"], y["saved_eur"]) == (0.5, 0.2)
+    assert day["total"]["solar_kwh"] == 1.5
+    month = home.production("month")
+    assert len(month["buckets"]) == 12 and month["total"]["solar_kwh"] == 1.5
+    assert len(home.production("week")["buckets"]) == 8
+    with pytest.raises(ValueError):
+        home.production("year")

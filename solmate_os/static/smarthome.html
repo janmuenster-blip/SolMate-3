@@ -298,6 +298,26 @@
   body.hb .chip.on svg.i { color: #e0a800; }
   body.hb .chip.warn svg.i { color: #c4302b; }
   a.qbtn { text-decoration: none; color: inherit; }
+  .prod { padding: 14px; }
+  .segs { display: flex; gap: 4px; background: rgba(255,255,255,.15); border-radius: 10px; padding: 3px; margin-bottom: 12px; }
+  .segs button { flex: 1; border: 0; background: transparent; color: inherit; font: inherit; font-weight: 600; padding: 7px 0; border-radius: 8px; cursor: pointer; }
+  .segs button.on { background: rgba(255,255,255,.92); color: #1d2330; }
+  .prodsum { font-size: 15px; margin-bottom: 10px; }
+  .prodsum b { font-size: 22px; }
+  .bars { display: flex; align-items: flex-end; gap: 4px; height: 120px; margin-bottom: 6px; }
+  .bars .b { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; height: 100%; min-width: 0; }
+  .bars .b i { display: block; border-radius: 3px 3px 0 0; }
+  .bars .b i.g { border-radius: 0; }
+  .bars .b small { display: block; text-align: center; font-size: 10px; opacity: .8; margin-top: 3px; white-space: nowrap; overflow: hidden; }
+  .lg-solar, .bars .b i.s { background: #ffd60a; }
+  .lg-grid, .bars .b i.g { background: #64d2ff; }
+  .legend { display: flex; gap: 14px; font-size: 12px; opacity: .85; margin: 4px 0 10px; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
+  .prodtab { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+  body.hb .prod .legend, body.hb .prodtab th { color: rgba(255,255,255,.85); opacity: 1; }
+  .prodtab th { font-weight: 600; opacity: .8; text-align: right; padding: 4px 0; }
+  .prodtab td { text-align: right; padding: 5px 0; border-top: 1px solid rgba(255,255,255,.18); }
+  .prodtab th:first-child, .prodtab td:first-child { text-align: left; }
 
   /* ---------- Haustürkamera auf der Startseite ---------- */
   .doorcam { position: relative; border-radius: 18px; overflow: hidden; background: #000; margin-bottom: 12px; }
@@ -414,6 +434,14 @@
       <div class="stile"><span class="ic" data-icon="energy"></span><div><div class="nm">Einspeisung</div><small id="en_inj">–</small></div></div>
       <div class="stile"><span class="ic" data-icon="battery"></span><div><div class="nm">SolMate-Akku</div><small id="en_soc">–</small></div></div>
       <div class="stile" id="en_boostbox"><span class="ic" data-icon="scene"></span><div><div class="nm">Boost</div><small id="en_boost">–</small></div></div>
+    </div>
+    <h3>Erzeugung</h3>
+    <div class="card prod">
+      <div class="segs" id="prodseg"><button data-period="day" class="on">Tage</button><button data-period="week">Wochen</button><button data-period="month">Monate</button></div>
+      <div class="prodsum" id="prodsum">–</div>
+      <div class="bars" id="prodbars"></div>
+      <div class="legend"><span><i class="lg-solar"></i>Solar</span><span><i class="lg-grid"></i>Aus dem Netz geladen</span></div>
+      <table class="prodtab"><thead><tr><th></th><th>Solar</th><th>Ins Haus</th><th>Netz geladen</th><th>Gespart</th></tr></thead><tbody id="prodrows"></tbody></table>
     </div>
     <h3>Öffnen</h3>
     <div class="quick">
@@ -1018,6 +1046,7 @@ function showView(v) {
   try { localStorage.setItem("view", v); } catch (e) { /* privater Modus */ }
   syncDoorCam();
   loadEnergy();
+  if (v === "energy") loadProduction();
 }
 
 async function loadHome() {
@@ -1044,6 +1073,42 @@ $("en_boostbtn").onclick = async () => {
   const on = energy && energy.boost && energy.boost.remaining_s > 0;
   try { renderEnergyMini(await api("/api/boost", on ? { watts: 0, minutes: 0 } : {})); toast(on ? "Boost beendet" : "Boost gestartet"); }
   catch (e) { toast("Fehler: " + e.message); }
+};
+// --- Erzeugung: Tage / Wochen / Monate ---
+let prodPeriod = "day";
+const MONTHS = ["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"];
+function prodLabel(iso, period) {
+  const d = new Date(iso + "T12:00:00");
+  if (period === "month") return MONTHS[d.getMonth()];
+  if (period === "week") {
+    const t = new Date(d.getTime()); t.setDate(t.getDate() + 3 - (t.getDay() + 6) % 7);
+    const w1 = new Date(t.getFullYear(), 0, 4);
+    return "KW " + (1 + Math.round(((t - w1) / 864e5 - 3 + (w1.getDay() + 6) % 7) / 7));
+  }
+  return `${d.getDate()}.${d.getMonth() + 1}.`;
+}
+const kwh = (v) => (v == null ? "–" : Number(v).toFixed(v >= 10 ? 1 : 2).replace(".", ",")) + " kWh";
+const euro = (v) => (v == null ? "–" : Number(v).toFixed(2).replace(".", ",")) + " €";
+async function loadProduction() {
+  let p;
+  try { p = await api("/api/production?period=" + prodPeriod); } catch (e) { $("prodsum").textContent = "Keine Daten"; return; }
+  const name = { day: "14 Tagen", week: "8 Wochen", month: "12 Monaten" }[p.period];
+  $("prodsum").innerHTML = `<b>${kwh(p.total.solar_kwh)}</b> Solar in ${name} · gespart ${euro(p.total.saved_eur)}` +
+    (p.simulated ? " · <i>Simulator</i>" : "");
+  const max = Math.max(0.01, ...p.buckets.map(b => b.solar_kwh + b.charge_kwh));
+  const every = p.period === "day" ? 2 : 1;
+  $("prodbars").innerHTML = p.buckets.map((b, i) =>
+    `<div class="b" title="${prodLabel(b.start, p.period)}: ${kwh(b.solar_kwh)} Solar, ${kwh(b.charge_kwh)} aus dem Netz">` +
+    `<i class="g" style="height:${b.charge_kwh / max * 100}%"></i><i class="s" style="height:${b.solar_kwh / max * 100}%"></i>` +
+    `<small>${(p.buckets.length - 1 - i) % every === 0 ? prodLabel(b.start, p.period) : "&nbsp;"}</small></div>`).join("");
+  $("prodrows").innerHTML = p.buckets.slice().reverse().map(b =>
+    `<tr><td>${prodLabel(b.start, p.period)}</td><td>${kwh(b.solar_kwh)}</td><td>${kwh(b.house_kwh)}</td><td>${kwh(b.charge_kwh)}</td><td>${euro(b.saved_eur)}</td></tr>`).join("");
+}
+$("prodseg").onclick = (ev) => {
+  const btn = ev.target.closest("[data-period]"); if (!btn) return;
+  prodPeriod = btn.dataset.period;
+  document.querySelectorAll("#prodseg button").forEach(b => b.classList.toggle("on", b === btn));
+  loadProduction();
 };
 (function () { let v = null; try { v = localStorage.getItem("view"); } catch (e) { /* egal */ } if (v && $("v-" + v)) showView(v); })();
 document.querySelectorAll("[data-icon]").forEach(el => { el.innerHTML = svg(el.dataset.icon); });

@@ -348,6 +348,43 @@ Hinweise:
 - Schläft der Mac zugeklappt trotzdem ein (einzelne Modelle/macOS-Versionen), alternativ einen externen Monitor
   anschließen oder ihn aufgeklappt mit dunklem Bildschirm betreiben.
 
+## Von unterwegs weiterbauen
+
+Der Mac im Heimnetz holt sich neue Versionen selbst – sicher, ohne dass etwas ausfällt:
+
+- **`main` ist der Live-Stand.** Nur was dort liegt, läuft auf dem Mac. Neue Funktionen entstehen auf eigenen
+  Branches (z. B. in einer Claude-Code-Sitzung am iPhone) und kommen erst nach `main`, wenn sie fertig sind.
+- **Automatisches Update alle 10 Minuten** (`tools/macos/update.sh`, richtet `install.sh` ein):
+  1. neuen Stand in einem eigenen Testordner installieren und alle Tests laufen lassen – der Dienst läuft weiter
+  2. nur wenn alles grün ist: übernehmen und neu starten
+  3. prüfen, ob die App antwortet und nicht abstürzt – sonst **automatisch zurück auf den alten Stand**;
+     die fehlerhafte Version wird gesperrt und nicht noch einmal versucht
+- `config.toml`, Datenbank und `~/.config/solmate-os/env` werden nie angefasst. Hat jemand im Ordner Dateien
+  geändert (z. B. eine Claude-Code-Sitzung direkt auf dem Mac), wartet das Update, bis das erledigt ist.
+
+```bash
+./tools/macos/update.sh --status      # Stand, letzte Updates, gesperrte Versionen
+./tools/macos/update.sh               # sofort nach Updates suchen
+tail -f ~/Library/Logs/solmate-os-update.log
+```
+
+Zusatzpakete fürs Smart Home bei Installation und Update: in `~/.config/solmate-os/env` z. B.
+`SOLMATE_PIP_EXTRAS=ecovacs` (HomeKit: `homekit,ecovacs`, braucht auf Intel-Macs `xcode-select --install`).
+
+**Einmalig umstellen** (Ordner ohne Git, z. B. per ZIP/curl geladen) – `config.toml` und Daten bleiben:
+
+```bash
+xcode-select --install
+```
+
+```bash
+cd ~/solmate-os && git init -q && git remote add origin https://github.com/janmuenster-blip/SolMate-3.git && git fetch origin main && git checkout -f -B main origin/main && ./tools/macos/install.sh
+```
+
+**Direkt am Mac arbeiten, gesteuert vom iPhone:** Claude Code auf dem Mac im Ordner starten
+(`cd ~/solmate-os && claude remote-control`). Die Sitzung erscheint in der Claude-App am iPhone, läuft aber
+auf dem Mac – sie kann mit den echten Geräten testen und den Dienst neu starten.
+
 ## Aufbau
 
 | Datei | Inhalt |
@@ -367,6 +404,7 @@ Hinweise:
 | `solmate_os/smarthome/dirigera.py`, `aqara.py`, `homeconnect.py`, `comelit.py`, `homekit.py`, `sonos.py`, `ecovacs.py` | die Anbindungen |
 | `solmate_os/smarthome/haus.py`, `demo.py` | Steckdosen der Hausansicht im Smart Home, Demo-Zuhause |
 | `solmate_os/cli.py` | Kommandozeile |
+| `tools/macos/install.sh`, `update.sh` | Dienst auf dem Mac, automatisches Update mit Rücksprung |
 
 ## Entwicklung
 

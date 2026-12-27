@@ -10,6 +10,8 @@
 #  3. Hintergrunddienst (launchd) einrichten: startet beim Hochfahren, auch ohne Anmeldung,
 #     und nach einem Absturz neu
 #  4. Ruhezustand abschalten, damit der Mac auch zugeklappt weiterläuft (pmset)
+#  5. Automatisches Update von GitHub (Branch main) alle 10 Minuten – mit Tests vorab und
+#     Rücksprung auf den alten Stand, falls etwas nicht startet (tools/macos/update.sh)
 # Für Schritt 3 und 4 fragt macOS nach Ihrem Mac-Passwort (sudo).
 set -euo pipefail
 
@@ -31,7 +33,8 @@ if [ "${1:-}" = "--uninstall" ]; then
   echo "Entferne Dienst …"
   sudo launchctl bootout "system/$LABEL" 2>/dev/null || true
   sudo launchctl bootout "system/$LABEL.awake" 2>/dev/null || true
-  sudo rm -f "$PLIST" "/Library/LaunchDaemons/$LABEL.awake.plist"
+  sudo launchctl bootout "system/$LABEL.update" 2>/dev/null || true
+  sudo rm -f "$PLIST" "/Library/LaunchDaemons/$LABEL.awake.plist" "/Library/LaunchDaemons/$LABEL.update.plist"
   sudo pmset -a disablesleep 0
   echo "Fertig. Der Mac schläft beim Zuklappen wieder normal. Daten und config.toml bleiben erhalten."
   exit 0
@@ -68,10 +71,13 @@ if ! "$PY" -c 'import ssl, urllib.request; urllib.request.urlopen("https://api.o
 fi
 
 cd "$REPO"
+# Zusatzpakete fürs Smart Home, z. B. SOLMATE_PIP_EXTRAS=ecovacs in ~/.config/solmate-os/env
+EXTRAS="$(sed -n 's/^SOLMATE_PIP_EXTRAS=["'\'']*\([a-z,]*\).*/\1/p' "$ENV_FILE" 2>/dev/null | tail -1)"
+SPEC="."; [ -n "$EXTRAS" ] && SPEC=".[$EXTRAS]"
 "$PY" -m venv --clear .venv   # --clear: alte/kaputte Umgebung (andere Python-Version) ersetzen
 .venv/bin/pip install --quiet --upgrade pip
-.venv/bin/pip install --quiet .
-echo "SolMate OS installiert."
+.venv/bin/pip install --quiet "$SPEC"
+echo "SolMate OS installiert ($SPEC)."
 
 if [ ! -f config.toml ]; then
   cp config.example.toml config.toml
@@ -201,6 +207,43 @@ sudo chmod 644 "$AWAKE_PLIST"
 sudo launchctl bootstrap system "$AWAKE_PLIST" 2>/dev/null || sudo launchctl kickstart -k "system/$AWAKE_LABEL" || true
 echo "Wachhalte-Dienst aktiv (kein Ruhezustand, auch zugeklappt)."
 
+# --- 5. Automatisches Update ---------------------------------------------------------------------
+UPD_LABEL="$LABEL.update"
+UPD_PLIST="/Library/LaunchDaemons/$UPD_LABEL.plist"
+if git -C "$REPO" rev-parse --git-dir >/dev/null 2>&1; then
+  TMP_UPD="$(mktemp)"
+  cat > "$TMP_UPD" <<PL
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>$UPD_LABEL</string>
+  <key>UserName</key><string>$USER_NAME</string>
+  <key>ProgramArguments</key>
+  <array><string>/bin/bash</string><string>$REPO/tools/macos/update.sh</string></array>
+  <key>WorkingDirectory</key><string>$REPO</string>
+  <key>EnvironmentVariables</key><dict><key>HOME</key><string>$HOME</string></dict>
+  <key>StartInterval</key><integer>600</integer>
+  <key>StandardOutPath</key><string>/dev/null</string>
+  <key>StandardErrorPath</key><string>$HOME/Library/Logs/solmate-os-update.log</string>
+</dict>
+</plist>
+PL
+  plutil -lint "$TMP_UPD" >/dev/null
+  sudo launchctl bootout "system/$UPD_LABEL" 2>/dev/null || true
+  sleep 1
+  sudo cp "$TMP_UPD" "$UPD_PLIST"
+  rm -f "$TMP_UPD"
+  sudo chown root:wheel "$UPD_PLIST"
+  sudo chmod 644 "$UPD_PLIST"
+  sudo launchctl bootstrap system "$UPD_PLIST" 2>/dev/null || true
+  echo "Automatisches Update aktiv (alle 10 min von GitHub, Branch main; Protokoll: ~/Library/Logs/solmate-os-update.log)."
+else
+  sudo launchctl bootout "system/$UPD_LABEL" 2>/dev/null || true
+  sudo rm -f "$UPD_PLIST"
+  echo "Hinweis: Kein Git-Ordner – automatisches Update ist aus (siehe README „Von unterwegs weiterbauen“)."
+fi
+
 # --- Ergebnis -------------------------------------------------------------------------------------
 sleep 8
 NAME="$(scutil --get LocalHostName 2>/dev/null || hostname -s)"
@@ -221,4 +264,5 @@ echo "   (oder http://$IP:$PORT/haus)"
 echo
 echo "Protokoll:   tail -f $LOG"
 echo "Neu starten: sudo launchctl kickstart -k system/$LABEL"
+echo "Update-Stand: ./tools/macos/update.sh --status"
 echo "Entfernen:   ./tools/macos/install.sh --uninstall"

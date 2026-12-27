@@ -4,8 +4,8 @@ Die Innenstation spricht im Heimnetz ein eigenes Binärprotokoll auf TCP-Port 64
 Umsetzung folgt der Open-Source-Bibliothek „comelit-client“ (madchicken), die das Protokoll
 nachgebaut hat. Gebraucht wird der Benutzer-Token der Comelit-App (siehe README).
 
-Funktionen: Türen/Tore und Aktoren auflisten, Türöffner auslösen. Video und Klingel-Ereignisse
-sind nicht enthalten.
+Funktionen: Türen/Tore und Aktoren auflisten, Türöffner auslösen, Kamerabild der Außenstation
+(``comelit_video.py``, braucht PyAV). Klingel-Ereignisse sind nicht enthalten.
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ import random
 import struct
 from typing import Any
 
-from .model import DOOR, OPEN, Device, IntegrationError, Scene
+from .model import CAMERA, DOOR, OPEN, VIDEO, Device, IntegrationError, Scene
 
 log = logging.getLogger(__name__)
 PORT = 64100
@@ -232,6 +232,8 @@ class ComelitIntercom:
         self.token = cfg["token"]
         self.room = cfg.get("room", "Eingang")
         self.short_frame = cfg.get("open_frame", "standard") == "short"
+        self.camera_enabled = bool(cfg.get("camera", True))
+        self._feeds: dict[str, Any] = {}
         self._vip: dict[str, Any] | None = None
         self._items: dict[str, tuple[str, dict[str, Any]]] = {}
         self._lock = asyncio.Lock()
@@ -240,7 +242,8 @@ class ComelitIntercom:
         pass
 
     async def stop(self) -> None:
-        pass
+        for feed in self._feeds.values():
+            await feed.stop()
 
     async def load(self) -> dict[str, Any]:
         async with self._lock, IconaConnection(self.host, self.port) as c:
@@ -252,16 +255,37 @@ class ComelitIntercom:
         self._vip = vip
         params = vip.get("user-parameters", {})
         self._items = {}
-        for kind in ("opendoor", "actuator"):
+        for kind in ("opendoor", "actuator", "entrance"):
             for item in params.get(f"{kind}-address-book", []):
                 self._items[f"{kind}-{item.get('id', item.get('name'))}"] = (kind, item)
         return conf
 
     async def devices(self) -> list[Device]:
         await self.load()
-        return [Device(f"comelit:{nid}", self.key, nid, item.get("name") or "Tür", DOOR, self.room, True, {OPEN},
-                       {"door_type": "Tor/Aktor" if kind == "actuator" else "Tür"})
-                for nid, (kind, item) in self._items.items()]
+        out = [Device(f"comelit:{nid}", self.key, nid, item.get("name") or "Tür", DOOR, self.room, True, {OPEN},
+                      {"door_type": "Tor/Aktor" if kind == "actuator" else "Tür"})
+               for nid, (kind, item) in self._items.items() if kind != "entrance"]
+        if self.camera_enabled and _video_available():
+            for nid, (kind, item) in self._items.items():
+                if kind == "entrance":
+                    cam_id = nid.replace("entrance-", "camera-")
+                    feed = self._feeds.get(cam_id)
+                    state = {"live": bool(feed and feed.running), "error": feed.error if feed else None,
+                             "entrance": item.get("apt-address")}
+                    out.append(Device(f"comelit:{cam_id}", self.key, cam_id, f"Kamera {item.get('name') or 'Eingang'}",
+                                      CAMERA, self.room, True, {VIDEO}, state, model="Comelit-Außenstation"))
+        return out
+
+    def camera(self, native_id: str):
+        """Bildquelle (CameraFeed) einer Außenstation."""
+        from .comelit_video import CameraFeed  # noqa: PLC0415
+
+        if native_id not in self._feeds:
+            item = self._items.get(native_id.replace("camera-", "entrance-"))
+            if item is None:
+                raise IntegrationError("Comelit: diese Kamera gibt es nicht")
+            self._feeds[native_id] = CameraFeed(self.host, self.token, str(item[1]["apt-address"]), self.port)
+        return self._feeds[native_id]
 
     async def scenes(self) -> list[Scene]:
         return []
@@ -285,3 +309,11 @@ class ComelitIntercom:
 
     async def run_scene(self, native_id: str) -> None:
         raise IntegrationError("Comelit hat keine Szenen")
+
+
+def _video_available() -> bool:
+    try:
+        import av  # noqa: F401, PLC0415
+    except ImportError:
+        return False
+    return True

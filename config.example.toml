@@ -307,6 +307,7 @@ demo = true                  # Demo-Zuhause zum Ausprobieren – mit echten Ger�
 # token = "..."              # Benutzer-Token (siehe README), besser: COMELIT_TOKEN
 # room = "Eingang"
 # open_frame = "standard"    # falls die Tür nicht aufgeht: "short" probieren
+# camera = true              # Kamerabild der Außenstation (braucht pip install ".[camera]")
 
 # --- HomeKit-Geräte (lokal, WLAN/Thread) – pip install ".[homekit]" ------------------------------
 # [smarthome.homekit]

@@ -107,10 +107,39 @@ def parse_device(d: dict[str, Any]) -> Device | None:
         if "isOn" in can:
             caps.add(ON_OFF)
             state["on"] = bool(a.get("isOn"))
-    room = (d.get("room") or {}).get("name")
-    name = a.get("customName") or a.get("model") or dtype
+    room = ((d.get("room") or {}).get("name") or "").strip() or None  # IKEA-App erlaubt Leerzeichen am Ende
+    name = (a.get("customName") or "").strip() or a.get("model") or dtype
     return Device(f"ikea:{d['id']}", "ikea", d["id"], name, kind, room, bool(d.get("isReachable", True)),
                   caps, state, model=a.get("model"))
+
+
+MERGE_KINDS = (SENSOR, REMOTE)  # nur Anzeige – Teile eines Geräts zu einer Kachel zusammenfassen
+HIDDEN_SCENE_PREFIX = "Smart Notifications"  # interne Hinweis-Szenen des Hubs (z. B. vom Luftsensor)
+
+
+def merge_related(raw: list[dict[str, Any]]) -> list[Device]:
+    """Mehrteilige Geräte (gleiche ``relationId``) zusammenfassen: Ein Temperatur-/Feuchtesensor meldet
+    Temperatur und Feuchte als zwei Teile, ein Schalter mit mehreren Tasten jede Taste einzeln – oft nur der
+    erste Teil mit Raum. Sensoren und Fernbedienungen werden zu einer Kachel, Lampen/Steckdosen bleiben einzeln."""
+    out: list[Device] = []
+    first: dict[str, Device] = {}
+    for x in raw:
+        dev = parse_device(x)
+        if dev is None:
+            continue
+        rel = x.get("relationId")
+        if rel and dev.kind in MERGE_KINDS:
+            main = first.get(rel)
+            if main is not None and main.kind == dev.kind:
+                for k, v in dev.state.items():
+                    main.state.setdefault(k, v)
+                main.room = main.room or dev.room
+                if main.name == main.model and dev.name != dev.model:
+                    main.name = dev.name
+                continue
+            first[rel] = dev
+        out.append(dev)
+    return out
 
 
 class DirigeraHub:
@@ -151,15 +180,14 @@ class DirigeraHub:
             raise IntegrationError(f"Hub nicht erreichbar ({err.__class__.__name__})") from err
 
     async def devices(self) -> list[Device]:
-        raw = await self._req("GET", "/devices")
-        return [d for d in (parse_device(x) for x in raw) if d is not None]
+        return merge_related(await self._req("GET", "/devices"))
 
     async def scenes(self) -> list[Scene]:
         raw = await self._req("GET", "/scenes")
         out = []
         for s in raw:
             info = s.get("info", {})
-            if not info.get("name"):
+            if not info.get("name") or info["name"].startswith(HIDDEN_SCENE_PREFIX):
                 continue
             out.append(Scene(f"ikea:{s['id']}", "ikea", s["id"], info["name"], ICONS.get(info.get("icon"), "✨")))
         return out

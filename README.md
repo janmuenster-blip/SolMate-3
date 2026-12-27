@@ -34,7 +34,7 @@ WebSocket-API von EET mit dem Gerät – entweder über den EET-Server oder dire
 
 ## Smart Home (`/smarthome`)
 
-Die Seite `http://<ip>:8080/smarthome` – auf dem iPhone/iPad per „Zum Home-Bildschirm“ als eigene App „Zuhause“. Vier Bereiche mit Tab-Leiste unten, im Stil einer Home-Ansicht (Verlaufshintergrund, Glas-Kacheln, eingeschaltete
+Die Seite `http://<ip>:8080/smarthome` – auf dem iPhone/iPad per „Zum Home-Bildschirm“ als eigene App „HOME“. Vier Bereiche mit Tab-Leiste unten, im Stil einer Home-Ansicht (Verlaufshintergrund, Glas-Kacheln, eingeschaltete
 Geräte hell mit farbigem Symbol):
 
 - **Zuhause:** Status oben (Klima, Licht, Sicherheit, Musik, laufende Hausgeräte), Schnellzugriff
@@ -67,7 +67,7 @@ Umbenennen, Räume, Favoriten und eigene Szenen.
 | **IKEA DIRIGERA** | lokal, offizielle Hub-Schnittstelle | `[smarthome.ikea] host = "<IP>"`, dann `ikea-pair` und die Aktionstaste am Hub drücken |
 | **Aqara** (Hub M3 und alles daran) | Aqara-Cloud (Open API) | kostenloses Konto auf developer.aqara.com, Projekt anlegen, App-ID/Key-ID/App-Key eintragen, dann `aqara-login` (Code per E-Mail/SMS) |
 | **Home Connect** | offizielle Cloud-API | Konto auf developer.home-connect.com, Anwendung mit „Device Flow“ registrieren, Client-ID/Secret eintragen, dann `homeconnect-login` |
-| **Comelit** Gegensprechanlage | lokal, ICONA-Protokoll (Port 64100) | IP der Innenstation und Benutzer-Token eintragen, mit `comelit-doors` prüfen |
+| **Comelit** Gegensprechanlage | lokal, ICONA-Protokoll (Port 64100) | IP der Innenstation und Benutzer-Token eintragen, mit `comelit-doors` prüfen; Kamerabild: `pip install ".[camera]"` |
 | **HomeKit**-Geräte | lokal (WLAN/LAN, Thread über Border-Router) | `pip install ".[homekit]"` (auf Intel-Macs vorher `xcode-select --install`), `homekit-discover`, dann `homekit-pair <ID> <Code> <Name>` |
 | **Sonos** | lokal (UPnP) | `[smarthome.sonos]` – findet die Lautsprecher selbst (`sonos-discover`) |
 | **Ecovacs** Deebot | Ecovacs-Cloud | `pip install ".[ecovacs]"` (Python 3.13), Konto der Ecovacs-App eintragen |
@@ -88,7 +88,14 @@ ungeprüft;** Anzeige von Zustand und Akku klappt unabhängig davon.
 
 **Comelit-Token:** Der Token stammt aus der Comelit-App bzw. der Konfiguration der Innenstation; die Anleitung im
 Wiki von [comelit-client](https://github.com/madchicken/comelit-client) beschreibt, wie man ihn ausliest.
-Video und Klingel-Benachrichtigungen sind nicht enthalten, nur das Öffnen von Türen und Toren.
+Klingel-Benachrichtigungen sind nicht enthalten.
+
+**Comelit-Kamera:** Mit `pip install ".[camera]"` (PyAV) erscheint je Außenstation eine Kachel „Kamera …“. Ein Tipp
+öffnet das Livebild im Vollbild (MJPEG, läuft auch in Safari 16) mit Knopf zum Türöffnen. Die Kamera wird – wie
+„Kamera“ in der Comelit-App – nur eingeschaltet, solange jemand zuschaut, und spätestens nach knapp 3 Minuten neu
+angerufen; ein Standbild gibt es unter `/api/smarthome/camera.jpg?id=comelit:camera-0`. Der Ablauf ist aus einem
+Mitschnitt der Comelit-App nachgebaut (Comelit-Hub MSVF, Firmware 2.1.0) und nicht offiziell dokumentiert.
+Abschalten: `camera = false` unter `[smarthome.comelit]`.
 
 **Sonos & Spotify:** Playlists, Alben und Sender, die in der Sonos-App unter „Mein Sonos“ als Favoriten gespeichert
 sind, erscheinen in der App und starten direkt. Eine freie Spotify-Suche ist nicht eingebaut.
@@ -271,8 +278,10 @@ solmate-os -c config.toml sonos-discover
 | POST | `/api/home/meter` | Zählerstand `{"kwh": 14420.5, "day": "2026-11-22"}`; `{"day": …, "delete": true}` löscht |
 | GET | `/api/smarthome` | Smart Home: Räume, Geräte, Szenen, Verbindungsstatus |
 | POST | `/api/smarthome/device` | `{"id": "ikea:…", "on": true, "brightness": 60}`; auch `color_temp`, `position`, `volume`, `playing`, `locked` (+ `pin`) |
+| POST | `/api/smarthome/favorites` | `{"ids": ["ikea:…", "haus:Kaffeemaschine"]}` – Favoriten in dieser Reihenfolge (die App setzt sie über „Bearbeiten“; gespeichert in `~/.config/solmate-os/smarthome-layout.json`) |
 | POST | `/api/smarthome/action` | `{"id": "comelit:opendoor-0", "action": "open", "pin": "…"}`; auch `stop`, `next`, `favorite`, `clean`, `dock` … |
 | POST | `/api/smarthome/group` | `{"target": "all_lights", "on": false}`; Ziele `all`, `all_plugs`, `room:Küche`, `room:Küche:light` … |
+| GET | `/api/smarthome/camera.jpg?id=…` / `camera.mjpg?id=…` | Kamera: Standbild (JPEG) bzw. Livebild (MJPEG) |
 | POST | `/api/smarthome/scene` | `{"id": "ikea:…"}` oder eigene Szene `{"id": "local:0"}` |
 | POST | `/api/automatic` | `{"enabled": true}` |
 | POST | `/api/settings` | `{"min_w": 100, "max_w": 600, "reserve_percent": 20, "minutes": 60}` |
@@ -402,6 +411,7 @@ auf dem Mac – sie kann mit den echten Geräten testen und den Dienst neu start
 | `solmate_os/web.py`, `static/` | REST-API, Web-App, Manifest, Service Worker, Icons |
 | `solmate_os/smarthome/hub.py` | Smart Home: Geräte, Räume, Gruppen, Szenen, PIN-Schutz |
 | `solmate_os/smarthome/dirigera.py`, `aqara.py`, `homeconnect.py`, `comelit.py`, `homekit.py`, `sonos.py`, `ecovacs.py` | die Anbindungen |
+| `solmate_os/smarthome/comelit_video.py` | Kamerabild der Comelit-Außenstation (Anruf, RTP/H.264 → JPEG, MJPEG-Strom) |
 | `solmate_os/smarthome/haus.py`, `demo.py` | Steckdosen der Hausansicht im Smart Home, Demo-Zuhause |
 | `solmate_os/cli.py` | Kommandozeile |
 | `tools/macos/install.sh`, `update.sh` | Dienst auf dem Mac, automatisches Update mit Rücksprung |
@@ -448,7 +458,9 @@ Zum Ausprobieren ohne Geräte: in `config.toml` `[device] mode = "simulator"` un
 - **Smart Home:** Die Anbindungen sind gegen nachgebaute Gegenstellen getestet, noch nicht an echten Geräten.
   Am unsichersten sind das Comelit-Protokoll (nachgebaut, nicht offiziell; bei Problemen `open_frame = "short"`),
   das Entriegeln des Aqara-Schlosses über die Cloud und die Ecovacs-Cloud (inoffiziell, kann sich ändern).
-  Nicht enthalten: Matter-Geräte, Kamerabilder/Video, Klingel-Benachrichtigungen, Automationen nach Uhrzeit oder Sensor.
+  Das Comelit-Kamerabild ist an einem echten Hub getestet (Livebild und Standbild), das Türöffnen aus dem Livebild noch nicht.
+  Nicht enthalten: Matter-Geräte, Kamerabilder anderer Hersteller (z. B. Aqara G100 ohne RTSP), Ton der Gegensprechanlage,
+  Klingel-Benachrichtigungen, Automationen nach Uhrzeit oder Sensor.
 
 ## Lizenz
 

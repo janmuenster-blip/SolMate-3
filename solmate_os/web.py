@@ -67,7 +67,7 @@ def create_app(ctl: Controller, home=None, smarthome: HomeHub | None = None) -> 
                     raise web.HTTPUnauthorized(text="PIN erforderlich")
                 raise web.HTTPFound("/login?next=/haus" if request.path == "/haus" else "/login")
         response = await handler(request)
-        if request.path.startswith("/api/"):
+        if request.path.startswith("/api/") and not response.prepared:  # Livebild ist schon unterwegs
             response.headers["Cache-Control"] = "no-store"
         return response
 
@@ -298,6 +298,15 @@ def create_app(ctl: Controller, home=None, smarthome: HomeHub | None = None) -> 
         changes = {k: v for k, v in body.items() if k not in ("id", "pin")}
         return await hub_call(hub.set(str(body.get("id", "")), changes, body.get("pin")))
 
+    @routes.post("/api/smarthome/favorites")
+    async def smarthome_favorites(req: web.Request) -> web.Response:
+        """Favoriten in der gewünschten Reihenfolge setzen: {"ids": ["ikea:…", "haus:…"]}."""
+        hub, body = need_hub(), await body_of(req)
+
+        async def run():
+            return hub.set_favorites(body.get("ids"))
+        return await hub_call(run())
+
     @routes.post("/api/smarthome/action")
     async def smarthome_action(req: web.Request) -> web.Response:
         hub, body = need_hub(), await body_of(req)
@@ -314,6 +323,38 @@ def create_app(ctl: Controller, home=None, smarthome: HomeHub | None = None) -> 
     async def smarthome_scene(req: web.Request) -> web.Response:
         hub, body = need_hub(), await body_of(req)
         return await hub_call(hub.run_scene(str(body.get("id", "")), body.get("pin")))
+
+    @routes.get("/api/smarthome/camera.jpg")
+    async def smarthome_camera_jpg(req: web.Request) -> web.Response:
+        try:
+            jpeg = await need_hub().camera(req.query.get("id", "")).snapshot()
+        except KeyError:
+            raise web.HTTPNotFound(text="Kamera nicht gefunden")
+        except IntegrationError as err:
+            raise web.HTTPBadGateway(text=str(err))
+        return web.Response(body=jpeg, content_type="image/jpeg")
+
+    @routes.get("/api/smarthome/camera.mjpg")
+    async def smarthome_camera_mjpg(req: web.Request) -> web.StreamResponse:
+        """Livebild als MJPEG (multipart/x-mixed-replace) – läuft in jedem <img>, auch in Safari 16."""
+        try:
+            feed = need_hub().camera(req.query.get("id", ""))
+        except KeyError:
+            raise web.HTTPNotFound(text="Kamera nicht gefunden")
+        except IntegrationError as err:
+            raise web.HTTPBadGateway(text=str(err))
+        resp = web.StreamResponse(headers={"Content-Type": "multipart/x-mixed-replace; boundary=frame",
+                                           "Cache-Control": "no-store"})
+        await resp.prepare(req)
+        try:
+            async for jpeg in feed.frames():
+                await resp.write(b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: "
+                                 + str(len(jpeg)).encode() + b"\r\n\r\n" + jpeg + b"\r\n")
+        except (ConnectionResetError, asyncio.CancelledError):
+            pass  # App geschlossen
+        except IntegrationError:
+            pass  # Kamera nicht erreichbar – Verbindung endet, die App zeigt das an
+        return resp
 
     app = web.Application(middlewares=[auth])
     app.add_routes(routes)

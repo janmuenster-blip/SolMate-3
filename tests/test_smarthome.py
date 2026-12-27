@@ -15,11 +15,11 @@ from solmate_os.smarthome.aqara import AqaraCloud, sign
 from solmate_os.smarthome.comelit import ComelitIntercom, command_packet, json_packet
 from solmate_os.smarthome.config import SmartHomeConfig
 from solmate_os.smarthome.demo import DemoHome
-from solmate_os.smarthome.dirigera import DirigeraHub, code_challenge, parse_device
+from solmate_os.smarthome.dirigera import DirigeraHub, code_challenge, merge_related, parse_device
 from solmate_os.smarthome.homeconnect import HomeConnect
 from solmate_os.smarthome.homekit import parse_accessories, short
 from solmate_os.smarthome.hub import HomeHub, PinRequired
-from solmate_os.smarthome.model import IntegrationError
+from solmate_os.smarthome.model import Device, IntegrationError
 from solmate_os.smarthome.sonos import Sonos, parse_didl, parse_topology
 from solmate_os.simulator import SimulatedSolMate
 from solmate_os.storage import Storage
@@ -201,6 +201,26 @@ async def test_dirigera_roundtrip():
         await hub.stop()
     assert patches == [("l1", [{"attributes": {"isOn": True}}]), ("l1", [{"attributes": {"lightLevel": 40}}]),
                        ("b1", [{"attributes": {"blindsTargetLevel": 0}}]), ("scene", "s1")]
+
+
+def test_dirigera_merges_multipart_devices():
+    """Wie am echten Hub: TIMMERFLOTTE meldet Temperatur und Feuchte als zwei Teile, BILRESA jede Taste einzeln."""
+    def dev(i, typ, dtype, rel, room, **attrs):
+        return {"id": i, "type": typ, "deviceType": dtype, "relationId": rel, "attributes": attrs,
+                "room": {"name": room} if room else None, "isReachable": True}
+    raw = [
+        dev("t_1", "sensor", "environmentSensor", "t", "Büro", customName="Temperatursensor", currentTemperature=22.3, batteryPercentage=84),
+        dev("t_2", "sensor", "environmentSensor", "t", None, customName="Temperatursensor", currentRH=67, batteryPercentage=84),
+        dev("s_3", "controller", "genericSwitch", "s", "Wohnzimmer", customName="Schalter Rot", model="BILRESA scroll wheel"),
+        dev("s_6", "controller", "genericSwitch", "s", None, customName="Schalter Rot", model="BILRESA scroll wheel"),
+        dev("l_1", "light", "light", "l", "Flur", customName="Flur", isOn=True),
+        dev("l_2", "light", "light", "l", "Flur", customName="Flur 2", isOn=False),
+        dev("v_1", "sensor", "environmentSensor", None, "Schlafzimmer\xa0", customName="Luft Sensor ", currentPM25=2),
+    ]
+    devs = {d.native_id: d for d in merge_related(raw)}
+    assert set(devs) == {"t_1", "s_3", "l_1", "l_2", "v_1"}  # Lampen bleiben einzeln
+    assert devs["t_1"].state["temperature_c"] == 22.3 and devs["t_1"].state["humidity"] == 67 and devs["t_1"].room == "Büro"
+    assert devs["v_1"].name == "Luft Sensor" and devs["v_1"].room == "Schlafzimmer"
 
 
 def test_dirigera_needs_token():
@@ -520,3 +540,46 @@ def test_empty_section_enables_integration():
     cfg = Config.from_dict({"smarthome": {"sonos": {}}})
     assert cfg.smarthome.sonos == {} and not cfg.smarthome.demo
     assert Config.from_dict({}).smarthome.demo  # Simulator ohne [smarthome]: Demo-Zuhause
+
+
+async def test_sonos_play_with_nothing_loaded_gives_clear_message():
+    """Echte Beam ohne Quelle: Play → UPnP-Fehler 701; die App soll sagen, was zu tun ist."""
+    s = Sonos({"hosts": ["10.0.0.9"]})
+    s._groups = {"RINCON_1": {"host": "10.0.0.9", "members": [{"name": "Wohnzimmer"}]}}
+
+    async def soap(host, service, action, **args):
+        raise IntegrationError(f"Sonos {action}: Fehler 701")
+
+    s.soap = soap
+    dev = Device("sonos:RINCON_1", "sonos", "RINCON_1", "Wohnzimmer", "speaker")
+    with pytest.raises(IntegrationError, match="Favoriten wählen"):
+        await s.set(dev, {"playing": True})
+
+
+async def test_favorites_set_in_app_are_ordered_and_persisted(tmp_path):
+    layout = tmp_path / "smarthome-layout.json"
+    hub, _ = await demo_hub(layout_path=layout)
+    ids = [d["id"] for d in hub.snapshot()["devices"]][:3]
+    hub.set_favorites([ids[2], ids[0], ids[2], "ikea:gibt-es-nicht"])
+    snap = hub.snapshot()
+    assert snap["favorites"] == [ids[2], ids[0]]  # Reihenfolge bleibt, Doppelte/Unbekannte nicht angezeigt
+    assert {d["id"] for d in snap["devices"] if d["favorite"]} == {ids[0], ids[2]}
+    hub2, _ = await demo_hub(layout_path=layout)  # nach Neustart noch da
+    assert hub2.snapshot()["favorites"] == [ids[2], ids[0]]
+    with pytest.raises(ValueError):
+        hub.set_favorites("kaputt")
+
+
+async def test_favorites_api(tmp_path):
+    hub, _ = await demo_hub(layout_path=tmp_path / "l.json")
+    ctl = Controller(Config(), SimulatedSolMate(), Storage(":memory:"))
+    client = TestClient(TestServer(create_app(ctl, smarthome=hub)))
+    await client.start_server()
+    try:
+        dev = hub.snapshot()["devices"][0]["id"]
+        r = await client.post("/api/smarthome/favorites", json={"ids": [dev]})
+        assert r.status == 200 and (await r.json())["favorites"] == [dev]
+        r = await client.post("/api/smarthome/favorites", json={"ids": 5})
+        assert r.status == 502
+    finally:
+        await client.close()

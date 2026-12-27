@@ -1,6 +1,6 @@
 {
-  "name": "Zuhause",
-  "short_name": "Zuhause",
+  "name": "HOME",
+  "short_name": "HOME",
   "description": "Lichter, Steckdosen, Schalter, Szenen, Haustür, Musik und Hausgeräte",
   "lang": "de",
   "start_url": "/smarthome",

@@ -238,7 +238,12 @@ class Sonos:
             await self.soap(host, svc, f"Set{prefix}Mute", **args, DesiredMute=1 if changes["muted"] else 0)
         if "playing" in changes:
             if changes["playing"]:
-                await self.soap(host, "AVTransport", "Play", InstanceID=0, Speed=1)
+                try:
+                    await self.soap(host, "AVTransport", "Play", InstanceID=0, Speed=1)
+                except IntegrationError as err:
+                    if "701" in str(err):  # nichts geladen (leere Warteschlange, keine Quelle)
+                        raise IntegrationError(f"{device.name}: nichts zum Abspielen – bitte einen Favoriten wählen") from err
+                    raise
             else:
                 await self.soap(host, "AVTransport", "Pause", InstanceID=0)
 

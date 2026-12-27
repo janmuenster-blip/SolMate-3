@@ -89,7 +89,8 @@ def build_hub(
         return None
     integrations, problems = make_integrations(cfg, Secrets(token_path), token_path.with_name("homekit.json"))
     integrations += extra or []
-    hub = HomeHub(cfg, integrations, unlock_pin=unlock_pin, on_event=on_event, boost=boost)
+    hub = HomeHub(cfg, integrations, unlock_pin=unlock_pin, on_event=on_event, boost=boost,
+                  layout_path=token_path.with_name("smarthome-layout.json"))
     for p in problems:
         hub.event("error", p)
     hub.problems = problems

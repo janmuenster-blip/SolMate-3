@@ -167,3 +167,64 @@ def test_heater_mode_and_logout():
     r = run(answers=[more, {"tap": "Heizmodus: Ruhe (heizt nur beim Filtern)"}, more, {"tap": "Abmelden"}])
     assert commands(r) == [["/spa-commands/temperature/heater-mode", {**CMD, "mode": "REST"}]]
     assert r["keychain"] == {} and r["cache"] is None
+
+
+HEATER = {"componentType": "HEATER", "port": None, "value": "ON"}
+
+
+def heating_dashboard():
+    d = dashboard()
+    return {**d, "components": [*d["components"], HEATER]}
+
+
+def test_asks_for_reload_after_five_minutes():
+    assert run(widget="medium")["refresh"] == 5
+
+
+def test_heating_is_shown():
+    assert "Heizt" in run(widget="medium", dashboard=heating_dashboard())["texts"]
+    assert "Ziel 38° · heizt" in run(widget="small", dashboard=heating_dashboard())["texts"]
+    assert "Heizt nicht" in run(widget="medium")["texts"]
+
+
+def test_old_reading_does_not_claim_heating():
+    cache = run(widget="medium", dashboard=heating_dashboard())["cache"]
+    assert "Heizt" not in run(widget="medium", noNetwork=True, cache=cache)["texts"]
+
+
+@pytest.mark.parametrize("changes, text", [
+    ({"errorCode": 16}, "Wasserdurchfluss gering"), ({"errorCode": 99}, "Störung 99"),
+    ({"components": [{"componentType": "PUMP", "name": "PUMP", "port": "0", "value": "OFF", "alertState": "ERROR"}]},
+     "Störung: PUMP"),
+    ({"errorCode": 0, "totalAlerts": 2}, "2 Meldungen"),
+])
+@pytest.mark.parametrize("family", ["small", "medium"])
+def test_fault_is_shown(changes, text, family):
+    assert text in run(widget=family, dashboard=dashboard(**changes))["texts"]
+
+
+@pytest.mark.parametrize("code", [0, 19, 37])
+def test_normal_codes_are_no_fault(code):
+    assert "Störungen: keine gemeldet" in run(dashboard=dashboard(errorCode=code))["alerts"][0]["message"]
+
+
+def test_missing_fault_fields_are_not_reported_as_fine():
+    assert "Störungen: keine Angabe" in run()["alerts"][0]["message"]
+
+
+def test_new_fault_notifies_once():
+    ok = run(widget="small")
+    first = run(widget="small", cache=ok["cache"], dashboard=dashboard(errorCode=17))
+    assert first["notifications"][0][0] == "Whirlpool: Störung"
+    assert run(widget="small", cache=first["cache"], dashboard=dashboard(errorCode=17))["notifications"] == []
+
+
+def test_timeout_is_not_called_unsent():
+    assert "Nicht bestätigt" in run(widget="medium", action="waermer", timeoutCommands=True)["texts"]
+
+
+def test_diagnosis_hides_personal_data():
+    r = run(dashboard=dashboard(serialNumber="geheim", ownerEmail="a@example.com", errorCode=0),
+            answers=[{"tap": "Weitere Einstellungen"}, {"tap": "Diagnose kopieren"}])
+    text = json.dumps(r["clipboard"])
+    assert "geheim" not in text and "example.com" not in text and r["clipboard"]["errorCode"] == 0

@@ -169,7 +169,11 @@ Eigenständiges iPhone-Widget für Whirlpools mit der App **ControlMySpa** (Balb
    Licht). Dann das Widget lange drücken → „Widget bearbeiten“ → *Script*: Whirlpool, *When Interacting*: Run Script.
    Ein Tipp neben die Tasten öffnet die volle Bedienung (genaue Temperatur, Heizmodus, Bereich, Abmelden).
 
-Die Schnittstelle ist inoffiziell und braucht Internet. iOS bestimmt, wann das Widget neu lädt (frühestens nach 15 Minuten);
+Das Widget zeigt auch, ob gerade **geheizt** wird, und färbt sich bei einer **Störung** rot (bei Meldungen ohne nähere
+Angabe orange); neue Störungen kommen zusätzlich als Mitteilung, sobald das Widget sie beim Neuladen sieht. Stimmt die
+Anzeige nicht: Menü → Weitere Einstellungen → „Diagnose kopieren“.
+
+Die Schnittstelle ist inoffiziell und braucht Internet. iOS bestimmt, wann das Widget neu lädt (angefragt sind 5 Minuten, oft dauert es länger);
 die Bedienung liest beim Öffnen immer frisch.
 
 ## Hausansicht fürs iPad

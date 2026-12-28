@@ -2,7 +2,7 @@
 // Aufruf: node whirlpool_harness.js <Skript> – Szenario als JSON auf stdin, Ergebnis als JSON auf stdout.
 const fs = require("fs");
 const sc = JSON.parse(fs.readFileSync(0, "utf8"));
-const out = { calls: [], texts: [], urls: [], actions: [], alerts: [], widget: false };
+const out = { calls: [], texts: [], urls: [], actions: [], notifications: [], clipboard: null, refresh: null, alerts: [], widget: false };
 const keys = { ...(sc.keychain || {}) };
 const files = sc.cache ? { "/c/whirlpool.json": JSON.stringify(sc.cache) } : {};
 const answers = [...(sc.answers || [])];
@@ -22,7 +22,7 @@ const stack = (name, extra = {}) => {
     addImage: () => node(), addStack: () => stack("Stack"), addSpacer() {}, layoutVertically() {}, centerAlignContent() {}, setPadding() {}, ...extra,
   };
   if (!sc.old && name === "Stack") o.setAction = (label, options) => out.actions.push([label, options.id]);
-  return new Proxy(o, { set(t, p, v) { if (p === "url") out.urls.push(v); t[p] = v; return true; } });
+  return new Proxy(o, { set(t, p, v) { if (p === "url") out.urls.push(v); if (p === "refreshAfterDate") out.refresh = Math.round((v - Date.now()) / 60000); t[p] = v; return true; } });
 };
 class Alert {
   constructor() { this.actions = []; this.values = []; this.fields = []; }
@@ -57,6 +57,7 @@ class Request {
     if (auth !== "neu") return reply(401, null);
     if (path === "/spas/owned") return reply(200, { spas: [{ _id: "a" }, { _id: "b", isDefault: true }] });
     if (path === "/spas/b/dashboard") return reply(200, sc.dashboard);
+    if (this.method === "POST" && sc.timeoutCommands) throw new Error("timeout");
     if (this.method === "POST" && sc.failCommands) return reply(500, null);
     if (this.method === "POST") return reply(200, {});
     return reply(404, null);
@@ -71,6 +72,8 @@ const env = {
   SFSymbol: { named: () => ({ image: {} }) },
   ListWidget: class { constructor() { return stack("ListWidget"); } },
   URLScheme: { forRunningScript: () => "scriptable:///run/Whirlpool" },
+  Notification: class { async schedule() { out.notifications.push([this.title, this.body]); } },
+  Pasteboard: { copyString: (t) => { out.clipboard = JSON.parse(t); } },
   Device: { systemVersion: () => (sc.old ? "16.7" : "26.1") },
   Script: { setWidget() { out.widget = true; }, complete() {} },
   config: { runsInWidget: !!sc.widget, widgetFamily: sc.widget },

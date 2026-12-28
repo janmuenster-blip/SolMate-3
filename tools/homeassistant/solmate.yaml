@@ -1,0 +1,130 @@
+# SolMate OS in Home Assistant – nur Anzeige (die Steuerung bleibt in SolMate OS).
+# Einbinden: Datei nach <HA-Konfiguration>/packages/solmate.yaml kopieren und in configuration.yaml
+#   homeassistant:
+#     packages: !include_dir_named packages
+# eintragen. In secrets.yaml:  solmate_pin: "<App-PIN>"  (aus [web] pin bzw. SOLMATE_OS_PIN)
+# SolMate OS läuft auf demselben Rechner unter http://127.0.0.1:8080.
+
+rest:
+  - resource: http://127.0.0.1:8080/api/status
+    headers:
+      X-PIN: !secret solmate_pin
+    scan_interval: 30
+    sensor:
+      - name: SolMate Solar
+        unique_id: solmate_os_pv_w
+        value_template: "{{ value_json.live.pv_w if value_json.live else none }}"
+        unit_of_measurement: W
+        device_class: power
+        state_class: measurement
+      - name: SolMate Einspeisung
+        unique_id: solmate_os_inject_w
+        value_template: "{{ value_json.live.inject_w if value_json.live else none }}"
+        unit_of_measurement: W
+        device_class: power
+        state_class: measurement
+      - name: SolMate Akku
+        unique_id: solmate_os_soc
+        value_template: "{{ value_json.live.soc_percent if value_json.live else none }}"
+        unit_of_measurement: "%"
+        device_class: battery
+        state_class: measurement
+      - name: SolMate Temperatur
+        unique_id: solmate_os_temp
+        value_template: "{{ value_json.live.temperature_c if value_json.live else none }}"
+        unit_of_measurement: °C
+        device_class: temperature
+        state_class: measurement
+      - name: SolMate Mindesteinspeisung
+        unique_id: solmate_os_min_w
+        value_template: "{{ value_json.applied.min_w if value_json.applied else none }}"
+        unit_of_measurement: W
+        device_class: power
+      - name: SolMate Regel
+        unique_id: solmate_os_reason
+        value_template: "{{ (value_json.decision or {}).get('reason', '') }}"
+      - name: SolMate Günstig-Laden Plan
+        unique_id: solmate_os_charge_reason
+        value_template: "{{ ((value_json.charging or {}).get('plan') or {}).get('reason', '') }}"
+    binary_sensor:
+      - name: SolMate online
+        unique_id: solmate_os_online
+        value_template: "{{ value_json.online }}"
+        device_class: connectivity
+      - name: SolMate Günstig-Laden aktiv
+        unique_id: solmate_os_charging_active
+        value_template: "{{ (value_json.charging or {}).get('active', false) }}"
+        device_class: battery_charging
+      - name: SolMate Boost aktiv
+        unique_id: solmate_os_boost
+        value_template: "{{ ((value_json.boost or {}).get('remaining_s') or 0) > 0 }}"
+
+  - resource: http://127.0.0.1:8080/api/home
+    headers:
+      X-PIN: !secret solmate_pin
+    scan_interval: 120
+    sensor:
+      - name: Strompreis jetzt
+        unique_id: solmate_os_price
+        value_template: "{{ value_json.tariff.price_ct_kwh }}"
+        unit_of_measurement: ct/kWh
+      - name: Solarstrom heute
+        unique_id: solmate_os_own_today
+        value_template: "{{ value_json.tariff.today.own_kwh }}"
+        unit_of_measurement: kWh
+        device_class: energy
+      - name: Aus dem Netz geladen heute
+        unique_id: solmate_os_charge_today
+        value_template: "{{ value_json.tariff.today.charge_kwh }}"
+        unit_of_measurement: kWh
+        device_class: energy
+      - name: Gespart heute
+        unique_id: solmate_os_saved_today
+        value_template: "{{ value_json.tariff.today.saved_eur }}"
+        unit_of_measurement: EUR
+        device_class: monetary
+      - name: Gespart Monat
+        unique_id: solmate_os_saved_month
+        value_template: "{{ value_json.tariff.month.saved_eur }}"
+        unit_of_measurement: EUR
+        device_class: monetary
+      - name: Netzladung Kosten Monat
+        unique_id: solmate_os_charge_cost_month
+        value_template: "{{ value_json.tariff.month.charge_eur }}"
+        unit_of_measurement: EUR
+        device_class: monetary
+      - name: Hausverbrauch
+        unique_id: solmate_os_house_load
+        value_template: "{{ value_json.house.load_w if value_json.house.load_w is not none else none }}"
+        unit_of_measurement: W
+        device_class: power
+        state_class: measurement
+      - name: Nächste Müllabfuhr
+        unique_id: solmate_os_waste_next
+        value_template: >-
+          {% set bins = ((value_json.waste or {}).get('bins') or []) | selectattr('next') | sort(attribute='next') | list %}
+          {{ (bins[0].name ~ ' ' ~ bins[0].label) if bins else 'unbekannt' }}
+        json_attributes_path: "$.waste"
+        json_attributes:
+          - bins
+    binary_sensor:
+      - name: SolMate Verbrauchserkennung zuverlässig
+        unique_id: solmate_os_solbrain
+        value_template: "{{ (value_json.solbrain or {}).get('reliable') == true }}"
+
+# Energie aus Leistung (für das Energie-Dashboard von Home Assistant)
+sensor:
+  - platform: integration
+    name: SolMate Einspeisung Energie
+    unique_id: solmate_os_inject_kwh
+    source: sensor.solmate_einspeisung
+    unit_prefix: k
+    method: left
+    round: 3
+  - platform: integration
+    name: SolMate Solar Energie
+    unique_id: solmate_os_pv_kwh
+    source: sensor.solmate_solar
+    unit_prefix: k
+    method: left
+    round: 3

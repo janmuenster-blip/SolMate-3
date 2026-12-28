@@ -193,10 +193,12 @@ def test_old_reading_does_not_claim_heating():
 
 
 @pytest.mark.parametrize("changes, text", [
-    ({"errorCode": 16}, "Wasserdurchfluss gering"), ({"errorCode": 99}, "Störung 99"),
+    ({"currentFaultMessage": {"code": 17, "description": "The water flow has failed", "severity": "ERROR"},
+      "totalAlerts": 4}, "Kein Wasserdurchfluss (17)"),
+    ({"currentFaultMessage": {"code": 40, "description": "Something new"}}, "Something new (40)"),
+    ({"errorCode": 16}, "Wasserdurchfluss gering (16)"), ({"errorCode": 99}, "Störung 99"),
     ({"components": [{"componentType": "PUMP", "name": "PUMP", "port": "0", "value": "OFF", "alertState": "ERROR"}]},
      "Störung: PUMP"),
-    ({"errorCode": 0, "totalAlerts": 2}, "2 Meldungen"),
 ])
 @pytest.mark.parametrize("family", ["small", "medium"])
 def test_fault_is_shown(changes, text, family):
@@ -228,3 +230,17 @@ def test_diagnosis_hides_personal_data():
             answers=[{"tap": "Weitere Einstellungen"}, {"tap": "Diagnose kopieren"}])
     text = json.dumps(r["clipboard"])
     assert "geheim" not in text and "example.com" not in text and r["clipboard"]["errorCode"] == 0
+
+
+def test_old_alerts_are_no_current_fault():
+    d = dashboard(currentFaultMessage=None, totalAlerts=4)
+    d["components"].append({"componentType": "CIRCULATION_PUMP", "port": None, "value": "OFF"})
+    text = run(dashboard=d)["alerts"][0]["message"]
+    assert "Störungen: keine gemeldet, 4 im Protokoll" in text and "Heizt nicht, Umwälzpumpe aus" in text
+
+
+def test_limits_come_from_the_spa():
+    limits = {"highRangeHigh": 104, "highRangeLow": 80, "lowRangeHigh": 95, "lowRangeLow": 50}
+    r = run(query={"aktion": "temperatur"}, dashboard=dashboard(tempRange="LOW", rangeLimits=limits))
+    assert "10 bis 35 °C" in r["alerts"][0]["message"]
+    assert run(widget="medium", dashboard=dashboard(rangeLimits=limits))["cache"]["limits"]["HIGH"] == [27, 40]

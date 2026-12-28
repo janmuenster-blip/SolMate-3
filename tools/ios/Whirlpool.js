@@ -15,7 +15,7 @@ const REFRESH_MINUTES = 5; // frühestens; iOS lädt je nach Akku und Nutzung au
 const TEMP_STEP = 1; // Grad je Tipp auf − oder +
 // Die Cloud meldet Änderungen erst mit Verzögerung; so lange zeigt das Widget den gesendeten Wert.
 const PENDING_MS = 90 * 1000;
-// Übliche Grenzen der Balboa-Steuerung je Temperaturbereich.
+// Übliche Grenzen je Temperaturbereich, falls die Cloud die des Geräts nicht nennt.
 const LIMITS = {
   HIGH: { c: [27, 40], f: [80, 104] },
   LOW: { c: [10, 37], f: [50, 99] },
@@ -160,16 +160,33 @@ async function findSpa() {
   return spa._id;
 }
 
-// Störung als { text, serious } oder null; undefined, wenn die Cloud dazu nichts liefert.
-// Eine reine Anzahl („totalAlerts“) kann auch ältere Meldungen enthalten und gilt deshalb nur als Hinweis.
+// Störung als { text } oder null; undefined, wenn die Cloud dazu nichts liefert. „totalAlerts“ zählt auch alte
+// Meldungen und steht deshalb nur im Menü.
 function readFault(d) {
-  const code = d.errorCode == null ? null : Number(d.errorCode);
-  if (code && !NO_FAULT.includes(code)) return { text: FAULTS[code] || `Störung ${d.errorCode}`, serious: true };
+  const current = d.currentFaultMessage;
+  const code = Number((current && current.code) || d.errorCode || 0);
+  if (code && !NO_FAULT.includes(code)) {
+    const name = FAULTS[code] || (current && current.description);
+    return { text: name ? `${name} (${code})` : `Störung ${code}` };
+  }
   const part = (d.components || []).find((c) => c.alertState && !["NONE", "OK", "NORMAL"].includes(c.alertState));
-  if (part) return { text: `Störung: ${part.name || part.componentType}`, serious: true };
-  const count = Number(d.totalAlerts);
-  if (count > 0) return { text: count === 1 ? "1 Meldung" : `${count} Meldungen`, serious: false };
-  return code == null && d.totalAlerts == null ? undefined : null;
+  if (part) return { text: `Störung: ${part.name || part.componentType}` };
+  return "currentFaultMessage" in d || d.errorCode != null || d.totalAlerts != null ? null : undefined;
+}
+
+// Temperaturgrenzen des Geräts (Fahrenheit) in der angezeigten Einheit, auf halbe Grad nach innen gerundet.
+function readLimits(d) {
+  const r = d.rangeLimits;
+  const unitKey = d.isCelsius ? "c" : "f";
+  const pair = (low, high, fallback) => {
+    if (!(Number(low) > 0 && Number(high) > Number(low))) return fallback[unitKey];
+    if (!d.isCelsius) return [Number(low), Number(high)];
+    return [Math.ceil(((low - 32) / 1.8) * 2 - 0.01) / 2, Math.floor(((high - 32) / 1.8) * 2 + 0.01) / 2];
+  };
+  return {
+    HIGH: pair(r && r.highRangeLow, r && r.highRangeHigh, LIMITS.HIGH),
+    LOW: pair(r && r.lowRangeLow, r && r.lowRangeHigh, LIMITS.LOW),
+  };
 }
 
 async function notifyFault(before, fault) {
@@ -177,7 +194,7 @@ async function notifyFault(before, fault) {
   if (!before || !fault || (before.fault && before.fault.text === fault.text)) return;
   const n = new Notification();
   n.identifier = "whirlpool.fault";
-  n.title = fault.serious ? "Whirlpool: Störung" : "Whirlpool: neue Meldung";
+  n.title = "Whirlpool: Störung";
   n.body = `${fault.text}. Details stehen am Bedienfeld oder in der App ControlMySpa.`;
   try {
     await n.schedule();
@@ -226,6 +243,9 @@ async function readState() {
     // Dieses Bauteil meldet die Cloud nur, solange die Heizung läuft.
     heating: (d.components || []).some((c) => c.componentType === "HEATER" && c.value !== "OFF"),
     fault: readFault(d),
+    alerts: Number(d.totalAlerts) || 0,
+    circulation: parts("CIRCULATION_PUMP").map((p) => p.on),
+    limits: readLimits(d),
     lights: parts("LIGHT"),
     jets: parts("PUMP"),
     blowers: parts("BLOWER"),
@@ -252,7 +272,7 @@ async function setPart(state, group, number, on) {
   remember(`${group}:${number}`, on);
 }
 
-const limits = (state) => LIMITS[state.range][state.celsius ? "c" : "f"];
+const limits = (state) => (state.limits || { HIGH: LIMITS.HIGH[state.celsius ? "c" : "f"], LOW: LIMITS.LOW[state.celsius ? "c" : "f"] })[state.range];
 
 async function setTemp(state, value) {
   await command(state, "/spa-commands/temperature/value", {
@@ -385,7 +405,7 @@ function buildWidget(state, problem, family) {
   const fault = !problem && state ? state.fault : null;
   let colors = ["#1295b8", "#0b4a78"];
   if (problem) colors = ["#4b5a66", "#2c363e"];
-  else if (fault) colors = fault.serious ? ["#c0392b", "#6d1b14"] : ["#b9770e", "#6e4506"];
+  else if (fault) colors = ["#c0392b", "#6d1b14"];
   bg.colors = colors.map((c) => new Color(c));
   bg.locations = [0, 1];
   w.backgroundGradient = bg;
@@ -589,8 +609,8 @@ function moreEntries(state) {
 function describe(state) {
   const parts = [
     `Wasser ${num(state.current)}${unit(state)}, Ziel ${num(state.desired)}${unit(state)}`,
-    heatText(state),
-    `Störungen: ${state.fault ? state.fault.text : state.fault === null ? "keine gemeldet" : "keine Angabe von Balboa"}`,
+    heatText(state) + (state.circulation && state.circulation.length ? `, Umwälzpumpe ${state.circulation.some((on) => on) ? "läuft" : "aus"}` : ""),
+    `Störungen: ${state.fault ? state.fault.text : state.fault === null ? "keine gemeldet" : "keine Angabe von Balboa"}${state.alerts ? `, ${state.alerts} im Protokoll` : ""}`,
     `Heizmodus ${state.ready ? "Bereit" : "Ruhe"}, Bereich ${state.range === "HIGH" ? "Hoch" : "Niedrig"}`,
   ];
   if (!state.online) parts.push("Achtung: Der Whirlpool ist gerade offline.");

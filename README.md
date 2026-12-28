@@ -156,6 +156,20 @@ Den Port **nicht** einfach im Router freigeben. Sicher und kostenlos geht es mit
 
 Über HTTPS hält die App zusätzlich ihre Oberfläche offline bereit (Service Worker).
 
+## Whirlpool-Widget (Scriptable)
+
+Eigenständiges iPhone-Widget für Whirlpools mit der App **ControlMySpa** (Balboa): Wassertemperatur und Ziel auf dem
+Home- oder Sperrbildschirm, Antippen öffnet die Bedienung (Zieltemperatur, Licht, Düsen, Heizmodus). Läuft ohne SolMate OS.
+
+1. App **Scriptable** (kostenlos, App Store) installieren, mit **+** ein neues Skript anlegen, den Inhalt von
+   `tools/ios/Whirlpool.js` einfügen und es „Whirlpool“ nennen.
+2. Skript einmal mit ▶ starten und mit den Daten der ControlMySpa-App anmelden (bleiben im Schlüsselbund des iPhones).
+3. Home-Bildschirm lange drücken → Widget hinzufügen → Scriptable, Größe klein oder mittel. Dann das Widget lange
+   drücken → „Widget bearbeiten“ → *Script*: Whirlpool. Im mittleren Widget sind Ziel, Licht und Düsen eigene Tasten.
+
+Die Schnittstelle ist inoffiziell und braucht Internet. iOS bestimmt, wann das Widget neu lädt (frühestens nach 15 Minuten);
+die Bedienung liest beim Öffnen immer frisch.
+
 ## Hausansicht fürs iPad
 
 Unter `http://<ip>:8080/haus` gibt es eine Übersicht für ein fest aufgestelltes iPad (optimiert für das

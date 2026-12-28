@@ -4,11 +4,17 @@
 // fragt das Skript beim ersten Start ab; sie liegen nur im Schlüsselbund und gehen nur an iot.controlmyspa.com.
 // Die Schnittstelle ist inoffiziell (Vorlage: Python-Paket „controlmyspa“) und kann sich jederzeit ändern.
 //
+// Die Tasten im Widget schalten direkt, ohne die App zu öffnen (Scriptable ab 1.8, iOS ab 17). Auf älteren Geräten
+// öffnen sie kurz Scriptable und schalten dort.
+//
 // Einrichten: siehe README, Abschnitt „Whirlpool-Widget“.
 
 const API = "https://iot.controlmyspa.com";
 const KEY = { email: "whirlpool.email", password: "whirlpool.password", token: "whirlpool.token", blocked: "whirlpool.blocked" };
 const REFRESH_MINUTES = 15;
+const TEMP_STEP = 1; // Grad je Tipp auf − oder +
+// Die Cloud meldet Änderungen erst mit Verzögerung; so lange zeigt das Widget den gesendeten Wert.
+const PENDING_MS = 90 * 1000;
 // Übliche Grenzen der Balboa-Steuerung je Temperaturbereich.
 const LIMITS = {
   HIGH: { c: [27, 40], f: [80, 104] },
@@ -26,7 +32,8 @@ const forget = (...keys) => keys.forEach((key) => Keychain.contains(key) && Keyc
 const fm = FileManager.local();
 const cacheFile = fm.joinPath(fm.cacheDirectory(), "whirlpool.json");
 
-function loadCache() {
+// Inhalt: zuletzt gelesener Zustand, dazu „pending“ (gesendet, von der Cloud noch nicht bestätigt) und „notice“.
+function loadRaw() {
   try {
     return fm.fileExists(cacheFile) ? JSON.parse(fm.readString(cacheFile)) : null;
   } catch (e) {
@@ -34,8 +41,39 @@ function loadCache() {
   }
 }
 
-function saveCache(state) {
-  fm.writeString(cacheFile, JSON.stringify(state));
+const saveCache = (raw) => fm.writeString(cacheFile, JSON.stringify(raw));
+const fresh = (entry) => !!entry && Date.now() - entry.time < PENDING_MS;
+
+// Gelesener Zustand mit den noch nicht bestätigten Änderungen darüber.
+function overlay(raw) {
+  if (!raw) return null;
+  const state = JSON.parse(JSON.stringify(raw));
+  for (const [key, entry] of Object.entries(raw.pending || {})) {
+    if (!fresh(entry)) continue;
+    const [group, number] = key.split(":");
+    if (number === undefined) {
+      state[group] = entry.value;
+    } else {
+      const part = (state[group] || []).find((p) => p.number === Number(number));
+      if (part) part.on = entry.value;
+    }
+  }
+  return state;
+}
+
+const loadCache = () => overlay(loadRaw());
+
+function remember(key, value) {
+  const raw = loadRaw();
+  if (!raw) return;
+  raw.pending = { ...raw.pending, [key]: { value, time: Date.now() } };
+  delete raw.notice;
+  saveCache(raw);
+}
+
+function setNotice(text) {
+  const raw = loadRaw();
+  if (raw) saveCache({ ...raw, notice: { text, time: Date.now() } });
 }
 
 // --- ControlMySpa ------------------------------------------------------------------------------------
@@ -95,7 +133,7 @@ async function findSpa() {
 }
 
 async function readState() {
-  const cached = loadCache();
+  const cached = loadRaw();
   const id = (cached && cached.id) || (await findSpa());
   const d = (await call("GET", `/spas/${id}/dashboard`)).data;
   if (!d.hasCurrentState || d.currentTemp == null || d.currentTemp === "") {
@@ -110,7 +148,9 @@ async function readState() {
       }));
   // Die Cloud liefert immer Fahrenheit, auch wenn der Whirlpool auf Celsius steht.
   const temp = (f) => (d.isCelsius ? Math.round(((Number(f) - 32) * 50) / 9) / 10 : Number(f));
-  const state = {
+  const raw = {
+    pending: (cached && cached.pending) || {},
+    notice: cached && fresh(cached.notice) ? cached.notice : undefined,
     id,
     time: Date.now(),
     celsius: !!d.isCelsius,
@@ -123,23 +163,59 @@ async function readState() {
     jets: parts("PUMP"),
     blowers: parts("BLOWER"),
   };
-  saveCache(state);
-  return state;
+  saveCache(raw);
+  return overlay(raw);
 }
 
 const command = (state, path, body) => call("POST", path, { spaId: state.id, via: "MOBILE", ...body });
 
-const setPart = (state, type, part) =>
-  command(state, "/spa-command/component-state", {
-    componentType: type,
-    deviceNumber: part.number,
-    state: part.on ? "OFF" : "HIGH",
-  });
+const GROUPS = {
+  lights: { type: "light", name: "Licht", symbol: "lightbulb.fill" },
+  jets: { type: "jet", name: "Düse", symbol: "wind" },
+  blowers: { type: "blower", name: "Gebläse", symbol: "wind" },
+};
 
-const setTemp = (state, value) =>
-  command(state, "/spa-commands/temperature/value", {
+async function setPart(state, group, number, on) {
+  await command(state, "/spa-command/component-state", {
+    componentType: GROUPS[group].type,
+    deviceNumber: number,
+    state: on ? "HIGH" : "OFF",
+  });
+  remember(`${group}:${number}`, on);
+}
+
+const limits = (state) => LIMITS[state.range][state.celsius ? "c" : "f"];
+
+async function setTemp(state, value) {
+  await command(state, "/spa-commands/temperature/value", {
     value: state.celsius ? Math.round((value * 1.8 + 32) * 10) / 10 : value,
   });
+  remember("desired", value);
+}
+
+async function setMode(state, key, path, body, value) {
+  await command(state, path, body);
+  remember(key, value);
+}
+
+// Taste im Widget: „waermer“, „kaelter“ oder z. B. „lights:0:an“. Liefert null oder einen Hinweis fürs Widget.
+async function runAction(id) {
+  let state = loadCache();
+  // Nicht auf einem alten Stand aufsetzen: Am Bedienfeld kann inzwischen etwas geändert worden sein.
+  if (!state || !state.online || Date.now() - state.time > 5 * 60 * 1000) state = await readState();
+  if (!state.online) return "Offline, nicht gesendet";
+  if (id === "waermer" || id === "kaelter") {
+    const [min, max] = limits(state);
+    const target = Math.min(max, Math.max(min, state.desired + (id === "waermer" ? TEMP_STEP : -TEMP_STEP)));
+    if (target === state.desired) return id === "waermer" ? `Maximum ${max}°` : `Minimum ${min}°`;
+    await setTemp(state, target);
+    return null;
+  }
+  const match = /^(lights|jets|blowers):(\d+):(an|aus)$/.exec(id);
+  if (!match || !state[match[1]].some((p) => p.number === Number(match[2]))) return "Unbekannte Taste";
+  await setPart(state, match[1], Number(match[2]), match[3] === "an");
+  return null;
+}
 
 // --- Anzeige -----------------------------------------------------------------------------------------
 
@@ -151,7 +227,6 @@ const clock = (time) => {
   const old = Date.now() - time > 12 * 3600 * 1000;
   return (old ? `${two(d.getDate())}.${two(d.getMonth() + 1)}. ` : "") + `${two(d.getHours())}:${two(d.getMinutes())}`;
 };
-const anyOn = (parts) => parts.some((p) => p.on);
 
 function text(stack, value, font, opacity = 1) {
   const t = stack.addText(value);
@@ -169,24 +244,44 @@ function icon(stack, name, size, color) {
   image.tintColor = color;
 }
 
-function button(row, symbol, label, on, action) {
+// Echte Tasten gibt es ab iOS 17 mit Scriptable 1.8, sonst öffnet ein Link kurz die App.
+const interactive = (stack) => typeof stack.setAction === "function" && parseInt(Device.systemVersion(), 10) >= 17;
+
+function button(row, width, height, label, on, id, fill) {
   const box = row.addStack();
   box.layoutVertically();
-  box.centerAlignContent();
-  box.size = new Size(62, 56);
-  box.cornerRadius = 12;
-  box.backgroundColor = new Color("#ffffff", on ? 0.35 : 0.14);
-  box.url = `${URLScheme.forRunningScript()}?aktion=${action}`;
-  const line = (fill) => {
+  box.size = new Size(width, height);
+  box.cornerRadius = 10;
+  box.backgroundColor = new Color("#ffffff", on ? 0.4 : 0.15);
+  if (interactive(box)) box.setAction(label, { id });
+  else box.url = `${URLScheme.forRunningScript()}?aktion=${encodeURIComponent(id)}`;
+  const line = (add) => {
     const s = box.addStack();
     s.addSpacer();
-    fill(s);
+    add(s);
     s.addSpacer();
   };
-  line((s) => icon(s, symbol, 20, on ? new Color("#ffe27a") : Color.white()));
-  box.addSpacer(4);
-  line((s) => text(s, label, Font.mediumSystemFont(11)));
+  box.addSpacer();
+  fill(line);
+  box.addSpacer();
 }
+
+const signButton = (row, width, height, sign, label, id) =>
+  button(row, width, height, label, false, id, (line) => line((s) => text(s, sign, Font.boldSystemFont(20))));
+
+function partButton(row, width, height, group, part, label) {
+  const color = part.on ? new Color("#ffe27a") : Color.white();
+  button(row, width, height, `${label} ${part.on ? "aus" : "ein"}`, part.on, `${group}:${part.number}:${part.on ? "aus" : "an"}`, (line) => {
+    line((s) => icon(s, GROUPS[group].symbol, 16, color));
+    if (width >= 40) line((s) => text(s, label, Font.mediumSystemFont(10)));
+  });
+}
+
+// Alle schaltbaren Teile als [Gruppe, Teil, Beschriftung].
+const allParts = (state) =>
+  Object.keys(GROUPS).flatMap((group) =>
+    state[group].map((part, i) => [group, part, GROUPS[group].name + (state[group].length > 1 ? ` ${i + 1}` : "")]),
+  );
 
 function lockWidget(w, family, state, problem) {
   if (family === "accessoryInline") {
@@ -220,11 +315,19 @@ function buildWidget(state, problem, family) {
   bg.locations = [0, 1];
   w.backgroundGradient = bg;
 
+  const small = family === "small";
+  w.setPadding(12, 14, 12, 14);
+  const notice = state && fresh(state.notice) ? state.notice.text : null;
+  const status = notice || problem || (state ? clock(state.time) : "");
   const head = w.addStack();
   head.centerAlignContent();
   icon(head, "drop.fill", 13, Color.white());
   head.addSpacer(5);
-  text(head, "Whirlpool", Font.semiboldSystemFont(13));
+  text(head, small && (notice || problem) ? status : "Whirlpool", Font.semiboldSystemFont(13));
+  head.addSpacer();
+  if (!small || !(notice || problem)) {
+    text(head, !small && problem && !notice && state ? `${problem} · ${clock(state.time)}` : status, Font.systemFont(10), 0.8);
+  }
   w.addSpacer();
 
   if (!state) {
@@ -235,24 +338,59 @@ function buildWidget(state, problem, family) {
 
   const row = w.addStack();
   row.centerAlignContent();
-  const temps = row.addStack();
-  temps.layoutVertically();
-  text(temps, `${num(state.current)}${unit(state)}`, Font.boldRoundedSystemFont(32));
-  text(temps, `Ziel ${num(state.desired)}${unit(state)}`, Font.mediumSystemFont(13), 0.9);
-  if (family !== "small") {
-    row.addSpacer();
-    button(row, "thermometer", "Ziel", false, "temperatur");
-    if (state.lights.length) {
-      row.addSpacer(6);
-      button(row, "lightbulb.fill", "Licht", anyOn(state.lights), "licht");
+  if (small) {
+    const temps = row.addStack();
+    temps.layoutVertically();
+    text(temps, `${num(state.current)}${unit(state)}`, Font.boldRoundedSystemFont(30));
+    text(temps, `Ziel ${num(state.desired)}${unit(state)}`, Font.mediumSystemFont(12), 0.9);
+    // Links in Flächen kennt iOS im kleinen Widget nicht; ohne echte Tasten bleibt es bei der Anzeige.
+    if (interactive(row)) {
+      w.addSpacer();
+      const buttons = w.addStack();
+      signButton(buttons, 38, 34, "−", "Kälter", "kaelter");
+      buttons.addSpacer(5);
+      signButton(buttons, 38, 34, "+", "Wärmer", "waermer");
+      if (state.lights.length) {
+        buttons.addSpacer(5);
+        partButton(buttons, 38, 34, "lights", state.lights[0], "Licht");
+      }
     }
-    if (state.jets.length + state.blowers.length) {
-      row.addSpacer(6);
-      button(row, "wind", "Düsen", anyOn([...state.jets, ...state.blowers]), "duesen");
-    }
+    return w;
   }
-  w.addSpacer();
-  text(w, `${problem ? problem + " · " : ""}Stand ${clock(state.time)}`, Font.systemFont(10), 0.75);
+
+  text(row, `${num(state.current)}${unit(state)}`, Font.boldRoundedSystemFont(32));
+  row.addSpacer();
+  signButton(row, 44, 44, "−", "Kälter", "kaelter");
+  row.addSpacer(6);
+  const target = row.addStack();
+  target.layoutVertically();
+  target.size = new Size(60, 44);
+  target.url = `${URLScheme.forRunningScript()}?aktion=temperatur`;
+  const centered = (value, font, opacity) => {
+    const s = target.addStack();
+    s.addSpacer();
+    text(s, value, font, opacity);
+    s.addSpacer();
+  };
+  target.addSpacer();
+  centered("Ziel", Font.systemFont(10), 0.8);
+  centered(`${num(state.desired)}°`, Font.boldRoundedSystemFont(20));
+  target.addSpacer();
+  row.addSpacer(6);
+  signButton(row, 44, 44, "+", "Wärmer", "waermer");
+
+  const parts = allParts(state).slice(0, 5);
+  if (parts.length) {
+    w.addSpacer();
+    const buttons = w.addStack();
+    const width = Math.min(90, Math.floor((262 - 6 * (parts.length - 1)) / parts.length));
+    buttons.addSpacer();
+    parts.forEach(([group, part, label], i) => {
+      if (i) buttons.addSpacer(6);
+      partButton(buttons, width, 42, group, part, label);
+    });
+    buttons.addSpacer();
+  }
   return w;
 }
 
@@ -301,51 +439,40 @@ function logout() {
 }
 
 async function askTemp(state) {
-  const [min, max] = LIMITS[state.range][state.celsius ? "c" : "f"];
+  const [min, max] = limits(state);
   const a = new Alert();
   a.title = "Zieltemperatur";
   a.message = `Im Bereich „${state.range === "HIGH" ? "Hoch" : "Niedrig"}“: ${min} bis ${max} ${unit(state)}`;
   a.addTextField(String(max), num(state.desired)).setDecimalPadKeyboard();
   a.addAction("Einstellen");
   a.addCancelAction("Abbrechen");
-  if ((await a.presentAlert()) < 0) return false;
+  if ((await a.presentAlert()) < 0) return;
   const input = a.textFieldValue(0).trim().replace(",", ".");
   const value = Math.round(Number(input) * 2) / 2;
   if (!input || !(value >= min && value <= max)) {
     await message("Nicht eingestellt", `Bitte einen Wert von ${min} bis ${max} ${unit(state)} eingeben.`);
-    return false;
+    return;
   }
   await setTemp(state, value);
-  return true;
 }
 
-function partEntries(state, type, parts, name) {
-  return parts.map((p, i) => [
-    `${name}${parts.length > 1 ? " " + (i + 1) : ""} ${p.on ? "ausschalten" : "einschalten"}`,
-    async () => {
-      await setPart(state, type, p);
-      return true;
-    },
+const partEntries = (state) =>
+  allParts(state).map(([group, part, label]) => [
+    `${label} ${part.on ? "ausschalten" : "einschalten"}`,
+    () => setPart(state, group, part.number, !part.on),
   ]);
-}
-
-const lightEntries = (s) => partEntries(s, "light", s.lights, "Licht");
-const jetEntries = (s) => [...partEntries(s, "jet", s.jets, "Düsen"), ...partEntries(s, "blower", s.blowers, "Gebläse")];
 
 function moreEntries(state) {
   return [
     [
       state.ready ? "Heizmodus: Ruhe (heizt nur beim Filtern)" : "Heizmodus: Bereit (hält die Temperatur)",
-      async () => {
-        await command(state, "/spa-commands/temperature/heater-mode", { mode: state.ready ? "REST" : "READY" });
-        return true;
-      },
+      () => setMode(state, "ready", "/spa-commands/temperature/heater-mode", { mode: state.ready ? "REST" : "READY" }, !state.ready),
     ],
     [
       state.range === "HIGH" ? "Temperaturbereich: Niedrig" : "Temperaturbereich: Hoch",
-      async () => {
-        await command(state, "/spa-commands/temperature/range", { range: state.range === "HIGH" ? "LOW" : "HIGH" });
-        return true;
+      () => {
+        const range = state.range === "HIGH" ? "LOW" : "HIGH";
+        return setMode(state, "range", "/spa-commands/temperature/range", { range }, range);
       },
     ],
     [
@@ -367,18 +494,6 @@ function describe(state) {
   return parts.join("\n");
 }
 
-const wait = (ms) => new Promise((resolve) => Timer.schedule(ms, false, resolve));
-
-// Eine Aktion ausführen, dann neu lesen. Die Cloud hinkt bis zu einer Minute hinterher.
-async function perform(action) {
-  const result = await action();
-  if (result === true) {
-    await wait(3000);
-    await message("Gesendet", "Die Anzeige kann bis zu eine Minute hinterherhinken.");
-  }
-  return result;
-}
-
 async function submenu(title, entries) {
   const action = await choose(title, "", entries, "Zurück");
   return action ? action() : false;
@@ -390,22 +505,22 @@ async function menu(start) {
     let state;
     try {
       state = await readState();
-      let action;
-      if (next === "temperatur") action = () => askTemp(state);
-      else if (next === "licht" && state.lights.length === 1) action = lightEntries(state)[0][1];
-      else if (next === "licht" && state.lights.length) action = () => submenu("Licht", lightEntries(state));
-      else if (next === "duesen" && jetEntries(state).length) action = () => submenu("Düsen", jetEntries(state));
-      const direct = !!action;
-      next = null;
-      if (!direct) {
-        const entries = [["Zieltemperatur einstellen", () => askTemp(state)], ...lightEntries(state), ...jetEntries(state)];
-        entries.push(["Weitere Einstellungen", () => submenu("Weitere Einstellungen", moreEntries(state))]);
-        entries.push(["Aktualisieren", async () => false]);
-        action = await choose("Whirlpool", describe(state), entries, "Schließen");
-        if (!action) return;
+      if (next === "temperatur") {
+        next = null;
+        await askTemp(state);
+        return;
       }
-      const result = await perform(action);
-      if (direct || result === "logout") return;
+      if (next) {
+        const notice = await runAction(next);
+        next = null;
+        await message("Whirlpool", notice || "Gesendet.");
+        return;
+      }
+      const entries = [["Zieltemperatur einstellen", () => askTemp(state)], ...partEntries(state)];
+      entries.push(["Weitere Einstellungen", () => submenu("Weitere Einstellungen", moreEntries(state))]);
+      entries.push(["Aktualisieren", async () => {}]);
+      const action = await choose("Whirlpool", describe(state), entries, "Schließen");
+      if (!action || (await action()) === "logout") return;
     } catch (e) {
       if (e instanceof LoginError) {
         if (!(await askLogin(secret(KEY.email) ? e.message : ""))) return;
@@ -423,6 +538,15 @@ async function menu(start) {
 if (config.runsInWidget) {
   let state = null;
   let problem = null;
+  if (args.widgetAction) {
+    // Danach lädt iOS das Widget noch einmal; Hinweis und gesendeter Wert liegen deshalb im Zwischenspeicher.
+    try {
+      const notice = await runAction(args.widgetAction.id);
+      if (notice) setNotice(notice);
+    } catch (e) {
+      setNotice("Nicht gesendet");
+    }
+  }
   try {
     state = await readState();
     if (!state.online) problem = "Offline";

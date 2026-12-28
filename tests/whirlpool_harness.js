@@ -2,7 +2,7 @@
 // Aufruf: node whirlpool_harness.js <Skript> – Szenario als JSON auf stdin, Ergebnis als JSON auf stdout.
 const fs = require("fs");
 const sc = JSON.parse(fs.readFileSync(0, "utf8"));
-const out = { calls: [], texts: [], urls: [], alerts: [], widget: false };
+const out = { calls: [], texts: [], urls: [], actions: [], alerts: [], widget: false };
 const keys = { ...(sc.keychain || {}) };
 const files = sc.cache ? { "/c/whirlpool.json": JSON.stringify(sc.cache) } : {};
 const answers = [...(sc.answers || [])];
@@ -19,8 +19,9 @@ const node = () => strict({ centerAlignText() {} }, "Element");
 const stack = (name, extra = {}) => {
   const o = {
     addText(s) { if (typeof s !== "string") throw new Error("addText braucht Text"); out.texts.push(s); return node(); },
-    addImage: () => node(), addStack: () => stack("Stack"), addSpacer() {}, layoutVertically() {}, centerAlignContent() {}, ...extra,
+    addImage: () => node(), addStack: () => stack("Stack"), addSpacer() {}, layoutVertically() {}, centerAlignContent() {}, setPadding() {}, ...extra,
   };
+  if (!sc.old && name === "Stack") o.setAction = (label, options) => out.actions.push([label, options.id]);
   return new Proxy(o, { set(t, p, v) { if (p === "url") out.urls.push(v); t[p] = v; return true; } });
 };
 class Alert {
@@ -56,6 +57,7 @@ class Request {
     if (auth !== "neu") return reply(401, null);
     if (path === "/spas/owned") return reply(200, { spas: [{ _id: "a" }, { _id: "b", isDefault: true }] });
     if (path === "/spas/b/dashboard") return reply(200, sc.dashboard);
+    if (this.method === "POST" && sc.failCommands) return reply(500, null);
     if (this.method === "POST") return reply(200, {});
     return reply(404, null);
   }
@@ -69,13 +71,13 @@ const env = {
   SFSymbol: { named: () => ({ image: {} }) },
   ListWidget: class { constructor() { return stack("ListWidget"); } },
   URLScheme: { forRunningScript: () => "scriptable:///run/Whirlpool" },
-  Timer: { schedule: (_ms, _r, f) => f() },
+  Device: { systemVersion: () => (sc.old ? "16.7" : "26.1") },
   Script: { setWidget() { out.widget = true; }, complete() {} },
   config: { runsInWidget: !!sc.widget, widgetFamily: sc.widget },
-  args: { queryParameters: sc.query || {} },
+  args: { queryParameters: sc.query || {}, widgetAction: sc.action ? { id: sc.action } : null },
 };
 const AsyncFunction = (async () => {}).constructor;
 new AsyncFunction(...Object.keys(env), fs.readFileSync(process.argv[2], "utf8"))(...Object.values(env)).then(
-  () => console.log(JSON.stringify({ ...out, keychain: keys, cached: "/c/whirlpool.json" in files })),
+  () => console.log(JSON.stringify({ ...out, keychain: keys, cache: files["/c/whirlpool.json"] ? JSON.parse(files["/c/whirlpool.json"]) : null })),
   (e) => { console.error(e); process.exit(1); },
 );

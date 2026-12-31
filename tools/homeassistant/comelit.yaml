@@ -1,0 +1,27 @@
+# Comelit-Gegensprechanlage aus SolMate OS in Home Assistant: Türöffner als Taste.
+# (Die eingebaute Comelit-Integration von Home Assistant kennt nur SimpleHome und VEDO, keine Gegensprechanlage.)
+# Einbinden wie solmate.yaml (packages). In secrets.yaml:
+#   solmate_pin: "<App-PIN>"
+#   comelit_haustuer_payload: '{"id": "comelit:opendoor-0", "action": "open", "pin": "<App-PIN>"}'
+# Kamera: in Home Assistant „MJPEG IP Camera“ hinzufügen mit
+#   MJPEG-URL  http://127.0.0.1:8080/api/smarthome/camera.mjpg?id=comelit:camera-0&pin=<App-PIN>
+#   Bild-URL   http://127.0.0.1:8080/api/smarthome/camera.jpg?id=comelit:camera-0&pin=<App-PIN>
+# (ohne App-PIN: „&pin=…“ weglassen)
+
+rest_command:
+  comelit_haustuer_oeffnen:
+    url: http://127.0.0.1:8080/api/smarthome/action
+    method: post
+    content_type: application/json
+    headers:
+      X-PIN: !secret solmate_pin
+    payload: !secret comelit_haustuer_payload
+    timeout: 20
+
+template:
+  - button:
+      - name: Haustür öffnen
+        unique_id: solmate_os_comelit_haustuer_oeffnen
+        icon: mdi:door-open
+        press:
+          - action: rest_command.comelit_haustuer_oeffnen

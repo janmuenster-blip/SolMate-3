@@ -62,3 +62,16 @@ async def test_web_pin_setup_then_protected(tmp_path):
         assert r.status == 200 and "geheim" not in await r.text()
         assert {f["name"]: f["set"] for f in body["fields"]}["ECOVACS_PASSWORD"] is True
         assert (await c.post("/api/restart", json={}, headers=h)).status == 200 and restarts == [1, 2]
+
+
+async def test_camera_pin_as_query_only_for_camera(tmp_path):
+    cfg = Config()
+    cfg.pin = "2468"
+    ctl = Controller(cfg, SimulatedSolMate(seed=1), Storage(tmp_path / "db"))
+    async with TestClient(TestServer(create_app(ctl, env_path=tmp_path / "env"))) as c:
+        # Kamera mit ?pin= erreicht die App (404: hier gibt es kein Smart Home) – ohne PIN: 401
+        assert (await c.get("/api/smarthome/camera.jpg?id=x&pin=2468")).status == 404
+        assert (await c.get("/api/smarthome/camera.jpg?id=x&pin=0000")).status == 401
+        assert (await c.get("/api/smarthome/camera.jpg?id=x")).status == 401
+        # andere Adressen nehmen die PIN nicht als Parameter
+        assert (await c.get("/api/status?pin=2468")).status == 401

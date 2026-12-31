@@ -20,6 +20,7 @@ from .smarthome.model import IntegrationError
 
 STATIC = Path(__file__).parent / "static"
 COOKIE = "solmate_os"
+CAMERA_PATHS = {"/api/smarthome/camera.jpg", "/api/smarthome/camera.mjpg"}
 PUBLIC = {
     "/login", "/manifest.webmanifest", "/haus.webmanifest", "/smarthome.webmanifest", "/sw.js", "/icon-180.png", "/icon-192.png", "/icon-512.png",
 }
@@ -71,7 +72,10 @@ def create_app(ctl: Controller, home=None, smarthome: HomeHub | None = None, *,
         if pin and request.path not in PUBLIC:
             by_cookie = hmac.compare_digest(request.cookies.get(COOKIE, ""), _token(pin))
             by_header = hmac.compare_digest(request.headers.get("X-PIN", ""), pin)  # z. B. iPhone-Kurzbefehl
-            if not (by_cookie or by_header):
+            # Kamerabild für Programme ohne eigene Header (Home Assistant: MJPEG-Kamera) – nur lesend
+            by_query = (request.method == "GET" and request.path in CAMERA_PATHS
+                        and hmac.compare_digest(request.query.get("pin", ""), pin))
+            if not (by_cookie or by_header or by_query):
                 if request.path.startswith("/api/"):
                     raise web.HTTPUnauthorized(text="PIN erforderlich")
                 raise web.HTTPFound(f"/login?next={request.path}" if request.path in ("/haus", "/smarthome", "/zugang") else "/login")

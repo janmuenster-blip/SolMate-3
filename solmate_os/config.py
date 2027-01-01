@@ -83,6 +83,7 @@ class HomeDevice:
     kind: str = "auto"  # auto | stream | powerstream | smartplug
     watts_scale: float | None = None  # PowerStream liefert 0,1 W → 0.1 (automatisch)
     switchable: bool = False  # Smart Plug in der HOME-App schaltbar
+    capacity_wh: float | None = None  # nutzbare Akkukapazität (für die Gesamtanzeige); leer = Standard je Gerät
 
 
 @dataclass
@@ -104,11 +105,13 @@ class HomeConfig:
     waste_rules: list[WasteRule] = field(default_factory=list)
     forecast: ForecastConfig | None = None
     tariff: Tariff = field(default_factory=Tariff)
+    stream_capacity_wh: float = 1920.0  # EcoFlow STREAM AC/Pro/Ultra: 1,92 kWh je Einheit
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "HomeConfig":
         h = cls()
         h.title = data.get("title", h.title)
+        h.stream_capacity_wh = float(data.get("stream_capacity_wh", h.stream_capacity_wh))
         h.interval_s = max(30.0, float(data.get("interval_s", h.interval_s)))
         h.solar_source = data.get("solar_source", h.solar_source)
         h.report_hour = int(data.get("report_hour", h.report_hour))
@@ -121,7 +124,8 @@ class HomeConfig:
             h.devices.append(
                 HomeDevice(str(d["sn"]), d.get("name", ""), kind,
                            float(d["watts_scale"]) if "watts_scale" in d else None,
-                           bool(d.get("switchable", False)))
+                           bool(d.get("switchable", False)),
+                           float(d["capacity_wh"]) if d.get("capacity_wh") else None)
             )
 
         h.shelly_interval_s = max(2.0, float(data.get("shelly_interval_s", h.shelly_interval_s)))

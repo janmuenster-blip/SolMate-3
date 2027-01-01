@@ -444,3 +444,26 @@ async def test_production_overview(tmp_path):
     assert len(home.production("week")["buckets"]) == 8
     with pytest.raises(ValueError):
         home.production("year")
+
+
+async def test_overview_total_battery_and_load(tmp_path):
+    from solmate_os.models import LiveValues
+
+    cfg = Config()
+    cfg.home = HomeConfig.from_dict({"devices": [{"sn": "BK51", "name": "STREAM AC", "kind": "stream"}],
+                                     "shelly": [{"name": "TV", "host": "10.0.0.5", "role": "load"}]})
+    storage = Storage(tmp_path / "db")
+    ctl = Controller(cfg, SimulatedSolMate(seed=1), storage)
+    home = HomeService(cfg, storage, ctl)
+    ctl.last_live = LiveValues(datetime.now(timezone.utc), 0.0, 227.0, -227.0, 50.0, 25.0)
+    ctl.online = True
+    home.device_state["BK51"] = {"kind": "stream", "soc_percent": 80.0, "out_w": 0.0, "battery_w": -50.0}
+    home.shelly_state = {"TV": {"online": True, "power_w": 230.0}}
+    ov = home.overview()
+    b = ov["battery"]
+    # 1,6 kWh × 50 % + 1,92 kWh × 80 % = 0,8 + 1,536 = 2,336 kWh von 3,52 kWh → 66 %
+    assert b["capacity_kwh"] == 3.52 and b["stored_kwh"] == 2.34 and b["percent"] == 66
+    assert b["power_w"] == -277 and [p["name"] for p in b["parts"]] == ["SolMate 3", "STREAM AC"]
+    assert ov["load"] == {"w": 230, "source": "plugs", "plugs": 1, "own_w": 227}
+    home.device_state["BK51"]["soc_percent"] = None  # Gerät ohne Wert zählt nicht mit
+    assert home.overview()["battery"]["percent"] == 50

@@ -298,6 +298,25 @@
   body.hb .chip.on svg.i { color: #e0a800; }
   body.hb .chip.warn svg.i { color: #c4302b; }
   a.qbtn { text-decoration: none; color: inherit; }
+  .ovslot { margin: 12px 0 4px; }
+  .ovcard { display: flex; align-items: center; gap: 16px; padding: 14px 16px; cursor: pointer; }
+  .ovring { position: relative; flex: none; width: 92px; height: 92px; }
+  .ovring svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+  .ovring circle { fill: none; stroke-width: 3.4; }
+  .ovring .rbg { stroke: rgba(255,255,255,.22); }
+  .ovring .rfg { stroke-linecap: round; transition: stroke-dasharray .6s; }
+  .ovring b { position: absolute; top: 0; left: 0; right: 0; bottom: 0; display: flex; align-items: center; justify-content: center;
+              font-size: 24px; font-weight: 750; font-variant-numeric: tabular-nums; }
+  .ovring b small { font-size: 13px; font-weight: 600; margin-left: 1px; }
+  .ovtext { flex: 1; min-width: 0; }
+  .ovtext .lbl { font-size: 13px; opacity: .8; }
+  .ovtext .big { font-size: 26px; font-weight: 750; font-variant-numeric: tabular-nums; line-height: 1.15; }
+  .ovtext .big small { font-size: 15px; font-weight: 600; }
+  .ovtext .sub { font-size: 13px; opacity: .85; margin-top: 2px; }
+  .ovsplit { display: flex; gap: 18px; }
+  .ovsplit > div { min-width: 0; }
+  .ovtext .big { white-space: nowrap; }
+  @media (max-width: 520px) { .ovsplit { flex-direction: column; gap: 10px; } .ovring { width: 96px; height: 96px; } }
   .prod { padding: 14px; }
   .sbrow { display: flex; justify-content: space-between; gap: 10px; padding: 6px 0; border-top: 1px solid rgba(255,255,255,.18); font-size: 14px; }
   .sbrow:first-child { border-top: 0; }
@@ -377,6 +396,7 @@
       <div class="dcfoot"><button class="danger" data-dc="open" id="dcopen">Haustür öffnen</button><button data-dc="full" aria-label="Vollbild">Vollbild</button></div>
     </section>
     <div class="chips" id="statuschips"></div>
+    <div class="ovslot" data-go="energy"></div>
     <section>
       <h3>Schnellzugriff</h3>
       <div class="quick">
@@ -396,7 +416,7 @@
       <div class="card energy-mini" id="energymini">
         <div><div class="muted">Solar</div><div class="v" id="em_pv">–</div></div>
         <div><div class="muted">Einspeisung</div><div class="v" id="em_inj">–</div></div>
-        <div><div class="muted">Akku</div><div class="v" id="em_soc">–</div></div>
+        <div><div class="muted">SolMate-Akku</div><div class="v" id="em_soc">–</div></div>
         <span class="muted">›</span>
       </div>
     </section>
@@ -440,6 +460,8 @@
       <div class="stile"><span class="ic" data-icon="battery"></span><div><div class="nm">SolMate-Akku</div><small id="en_soc">–</small></div></div>
       <div class="stile" id="en_boostbox"><span class="ic" data-icon="scene"></span><div><div class="nm">Boost</div><small id="en_boost">–</small></div></div>
     </div>
+    <h3>Jetzt</h3>
+    <div class="ovslot"></div>
     <h3>Erzeugung</h3>
     <div class="card prod">
       <div class="segs" id="prodseg"><button data-period="day" class="on">Tage</button><button data-period="week">Wochen</button><button data-period="month">Monate</button></div>
@@ -1055,6 +1077,7 @@ function showView(v) {
   syncDoorCam();
   loadEnergy();
   if (v === "energy") { loadProduction(); loadSolbrain(); }
+  if (v === "energy" || v === "home") loadOverview();
 }
 
 async function loadHome() {
@@ -1082,6 +1105,28 @@ $("en_boostbtn").onclick = async () => {
   try { renderEnergyMini(await api("/api/boost", on ? { watts: 0, minutes: 0 } : {})); toast(on ? "Boost beendet" : "Boost gestartet"); }
   catch (e) { toast("Fehler: " + e.message); }
 };
+// --- Gesamtanzeige: alle Akkus + Verbrauch jetzt ---
+function ovColor(p) { return p == null ? "rgba(255,255,255,.5)" : p >= 50 ? "#30d158" : p >= 20 ? "#ffd60a" : "#ff453a"; }
+function renderOverview(o) {
+  const b = o.battery, l = o.load, p = b.percent;
+  const kwh = (v) => Number(v).toFixed(2).replace(".", ",");
+  const flow = b.power_w > 10 ? `lädt ${b.power_w} W` : b.power_w < -10 ? `gibt ${-b.power_w} W ab` : "Ruhe";
+  const parts = b.parts.map(x => `${esc(x.name)} ${x.soc_percent == null ? "–" : Math.round(x.soc_percent) + " %"}`).join(" · ");
+  const src = l.source === "meter" ? "ganzes Haus (Zähler)" : `gemessen an ${l.plugs} Steckdose${l.plugs === 1 ? "" : "n"}`;
+  const html = `<div class="card ovcard">
+      <div class="ovring"><svg viewBox="0 0 36 36"><circle class="rbg" cx="18" cy="18" r="15.9155"/>
+        <circle class="rfg" cx="18" cy="18" r="15.9155" stroke="${ovColor(p)}" stroke-dasharray="${p == null ? 0 : p} 100"/></svg>
+        <b>${p == null ? "–" : p}<small>%</small></b></div>
+      <div class="ovtext ovsplit">
+        <div><div class="lbl">Akkus gesamt</div><div class="big">${kwh(b.stored_kwh)}<small> / ${kwh(b.capacity_kwh)} kWh</small></div>
+          <div class="sub">${flow}</div><div class="sub">${parts}</div></div>
+        <div><div class="lbl">Verbrauch jetzt</div><div class="big">${l.w}<small> W</small></div>
+          <div class="sub">${src}</div><div class="sub">davon aus Akkus ${l.own_w} W</div></div>
+      </div></div>`;
+  document.querySelectorAll(".ovslot").forEach(el => { el.innerHTML = html; });
+}
+async function loadOverview() { try { renderOverview(await api("/api/overview")); } catch (e) { /* offline */ } }
+document.addEventListener("click", (ev) => { const s = ev.target.closest(".ovslot[data-go]"); if (s) showView(s.dataset.go); });
 // --- Verbrauchserkennung (SolBrain) ---
 async function loadSolbrain() {
   let h;
@@ -1142,6 +1187,8 @@ document.querySelectorAll("[data-icon]").forEach(el => { el.innerHTML = svg(el.d
 loadHome();
 setInterval(() => { if (!document.hidden) { if (view === "energy") loadEnergy(); else loadHome(); } }, 4000);
 setInterval(() => { if (!document.hidden && view === "energy") loadSolbrain(); }, 30000);
+setInterval(() => { if (!document.hidden && (view === "home" || view === "energy")) loadOverview(); }, 10000);
+loadOverview();
 loadEnergy();
 setInterval(() => { if (!document.hidden && view === "home") loadEnergy(); }, 15000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) loadHome(); });

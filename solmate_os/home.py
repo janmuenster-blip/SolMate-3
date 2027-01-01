@@ -768,6 +768,7 @@ class HomeService:
             out.append({
                 "name": "SolMate 3", "kind": "solmate", "soc_percent": l.soc_percent, "pv_w": l.pv_w,
                 "out_w": l.inject_w, "battery_w": l.battery_w, "online": ctl.online,
+                "capacity_wh": ctl.cfg.charging.capacity_wh,
                 "error": None if ctl.online else ctl.last_error,
                 "follow": (ctl.follow_state or {}).get("solmate_w") if ctl.cfg.follow.enabled
                 and (ctl.follow_state or {}).get("active") else None,
@@ -779,6 +780,7 @@ class HomeService:
             out.append({
                 "name": "SolMate 3", "kind": "solmate", "soc_percent": None, "pv_w": None,
                 "out_w": None, "battery_w": None, "online": False, "error": ctl.last_error,
+                "capacity_wh": ctl.cfg.charging.capacity_wh,
             })
         if ctl is not None and ctl.cfg.ecoflow_mode != "off":
             s = ctl.last_stream
@@ -786,7 +788,7 @@ class HomeService:
                 "name": "Stream", "kind": "stream", "online": s is not None and not ctl.stream_error,
                 "soc_percent": s.soc_percent if s else None, "pv_w": s.pv_w if s else None,
                 "out_w": s.feed_in_w if s else None, "battery_w": s.battery_w if s else None,
-                "error": ctl.stream_error,
+                "error": ctl.stream_error, "capacity_wh": self.home.stream_capacity_wh,
             })
         for dev in self.devices:
             st = self.device_state.get(dev.sn, {})
@@ -798,8 +800,39 @@ class HomeService:
                 "name": dev.name or dev.sn, "kind": st.get("kind", dev.kind), "online": dev.sn not in self.device_error,
                 "soc_percent": st.get("soc_percent"), "pv_w": st.get("pv_w"), "out_w": st.get("out_w"),
                 "battery_w": st.get("battery_w"), "error": self.device_error.get(dev.sn),
+                "capacity_wh": dev.capacity_wh or (self.home.stream_capacity_wh
+                                                   if st.get("kind", dev.kind) == "stream" else None),
             })
         return out
+
+    def overview(self) -> dict[str, Any]:
+        """Gesamtanzeige: Ladestand aller Akkus (nach Kapazität gewichtet) und aktueller Verbrauch."""
+        parts, cap_sum, stored, flow = [], 0.0, 0.0, 0.0
+        for b in self._batteries():
+            soc, cap = b.get("soc_percent"), b.get("capacity_wh")
+            parts.append({"name": b["name"], "soc_percent": soc, "online": b.get("online", False),
+                          "capacity_wh": cap, "battery_w": b.get("battery_w"), "out_w": b.get("out_w")})
+            if soc is None or not b.get("online", False):
+                continue
+            cap = cap or 1000.0  # unbekannte Kapazität: nur grob mitzählen
+            cap_sum += cap
+            stored += cap * soc / 100
+            flow += b.get("battery_w") or 0.0
+        battery = {
+            "percent": round(stored / cap_sum * 100) if cap_sum else None,
+            "stored_kwh": round(stored / 1000, 2), "capacity_kwh": round(cap_sum / 1000, 2),
+            "power_w": round(flow),  # positiv = laden, negativ = entladen
+            "parts": parts,
+        }
+        house = self._house()
+        own_w = sum(max(0.0, p.get("out_w") or 0.0) for p in parts)
+        if house.get("load_w") is not None:
+            load = {"w": round(house["load_w"]), "source": "meter", "grid_w": house.get("grid_w")}
+        else:
+            plugs = [c for c in self._consumers(self._energy()) if c.get("online") and c.get("power_w") is not None]
+            load = {"w": round(sum(c["power_w"] for c in plugs)), "source": "plugs", "plugs": len(plugs)}
+        load["own_w"] = round(own_w)
+        return {"battery": battery, "load": load}
 
     def _solar_sources(self) -> list[dict[str, Any]]:
         """Momentane Solarleistung der Geräte, die laut solar_source zählen."""
@@ -885,6 +918,7 @@ class HomeService:
             "ecoflow_devices": self._ecoflow_devices(energy),
             "consumers": self._consumers(energy),
             "solbrain": self.solbrain(),
+            "overview": self.overview(),
         }
 
     @property

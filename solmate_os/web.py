@@ -129,6 +129,12 @@ def create_app(ctl: Controller, home=None, smarthome: HomeHub | None = None, *,
             raise web.HTTPNotFound(text="Hausansicht nicht aktiv")
         return web.json_response(home.summary())
 
+    @routes.get("/api/overview")
+    async def overview(_: web.Request) -> web.Response:
+        if home is None:
+            raise web.HTTPNotFound(text="Hausansicht nicht aktiv")
+        return web.json_response(home.overview())
+
     @routes.get("/api/production")
     async def production(req: web.Request) -> web.Response:
         if home is None:

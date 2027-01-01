@@ -321,7 +321,7 @@ sudo systemctl enable --now solmate-os
 ## Als Dienst auf einem Mac (auch zugeklappt)
 
 Ein altes MacBook eignet sich gut als Dauerrechner. Das Skript `tools/macos/install.sh` richtet alles ein:
-Python-Umgebung, Hintergrunddienst (startet beim Hochfahren, auch ohne Anmeldung) und schaltet den Ruhezustand ab,
+Python-Umgebung, Hintergrunddienst (startet beim Hochfahren, auch ohne Anmeldung) und schaltet Ruhezustand und automatische Abmeldung ab,
 damit der Mac **zugeklappt** weiterläuft.
 
 1. **Python 3.11+** von [python.org](https://www.python.org/downloads/macos/) installieren

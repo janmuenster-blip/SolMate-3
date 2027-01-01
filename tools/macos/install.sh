@@ -9,7 +9,8 @@
 #  2. ~/.config/solmate-os/env für Passwörter und Schlüssel anlegen (nur für Sie lesbar)
 #  3. Hintergrunddienst (launchd) einrichten: startet beim Hochfahren, auch ohne Anmeldung,
 #     und nach einem Absturz neu
-#  4. Ruhezustand abschalten, damit der Mac auch zugeklappt weiterläuft (pmset)
+#  4. Ruhezustand abschalten, damit der Mac auch zugeklappt weiterläuft (pmset), und die
+#     automatische Abmeldung bei Inaktivität ausschalten
 #  5. Automatisches Update von GitHub (Branch main) alle 10 Minuten – mit Tests vorab und
 #     Rücksprung auf den alten Stand, falls etwas nicht startet (tools/macos/update.sh)
 # Für Schritt 3 und 4 fragt macOS nach Ihrem Mac-Passwort (sudo).
@@ -178,6 +179,10 @@ PMSET_ARGS="disablesleep 1 sleep 0 standby 0 hibernatemode 0 powernap 0 tcpkeepa
 sudo pmset -a $PMSET_ARGS             # zugeklappt, nach Zeit und im Tiefschlaf (Standby) nicht schlafen
 sudo pmset -a lowpowermode 0 2>/dev/null || true
 sudo pmset -a autorestart 1 2>/dev/null || true   # nach Stromausfall starten (nicht jedes Modell)
+
+# Automatische Abmeldung bei Inaktivität aus: Sie beendet alles, was in der Benutzersitzung läuft
+# (Home Assistant, Tailscale) – von außen wirkt der Mac dann wie ausgeschaltet. Die Bildschirmsperre bleibt.
+sudo defaults write /Library/Preferences/.GlobalPreferences com.apple.autologout.AutoLogOutDelay -int 0 || true
 
 # Wachhalte-Dienst: setzt die Schlaf-Einstellungen bei jedem Start neu (macOS-Updates setzen sie teils
 # zurück) und hält das System mit caffeinate dauerhaft wach – auch ohne Anmeldung.

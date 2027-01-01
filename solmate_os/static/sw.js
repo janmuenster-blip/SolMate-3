@@ -1,5 +1,5 @@
 // Service Worker: hält die App-Hülle offline bereit. Messwerte kommen immer frisch vom Server.
-const CACHE = "solmate-os-v4";
+const CACHE = "solmate-os-v5";
 const SHELL = ["/", "/haus", "/smarthome", "/manifest.webmanifest", "/haus.webmanifest", "/smarthome.webmanifest", "/icon-180.png", "/icon-192.png", "/icon-512.png"];
 
 self.addEventListener("install", (e) => {

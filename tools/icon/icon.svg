@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffb347"/>
+      <stop offset="0.38" stop-color="#f4676b"/>
+      <stop offset="0.72" stop-color="#a23f9c"/>
+      <stop offset="1" stop-color="#3a2466"/>
+    </linearGradient>
+    <radialGradient id="shine" cx="0.3" cy="0.12" r="0.75">
+      <stop offset="0" stop-color="#fff" stop-opacity=".38"/>
+      <stop offset="0.55" stop-color="#fff" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="sun" cx="0.4" cy="0.35" r="0.7">
+      <stop offset="0" stop-color="#fff6c2"/>
+      <stop offset="0.5" stop-color="#ffd60a"/>
+      <stop offset="1" stop-color="#ff9f0a"/>
+    </radialGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#ffd60a" stop-opacity=".55"/>
+      <stop offset="1" stop-color="#ffd60a" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="door" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f4676b"/>
+      <stop offset="1" stop-color="#a23f9c"/>
+    </linearGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="150%">
+      <feDropShadow dx="0" dy="22" stdDeviation="26" flood-color="#2a0f3a" flood-opacity=".35"/>
+    </filter>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#bg)"/>
+  <rect width="1024" height="1024" fill="url(#shine)"/>
+  <!-- Sonne hinter dem Dach -->
+  <circle cx="676" cy="330" r="230" fill="url(#glow)"/>
+  <circle cx="676" cy="330" r="118" fill="url(#sun)"/>
+  <!-- Haus -->
+  <g filter="url(#shadow)">
+    <path d="M512 236 C523 236 534 240 543 247 L782 437 C799 451 808 470 808 492 L808 742
+             C808 782 776 814 736 814 L288 814 C248 814 216 782 216 742 L216 492
+             C216 470 225 451 242 437 L481 247 C490 240 501 236 512 236 Z" fill="#ffffff"/>
+  </g>
+  <!-- Tür mit Blitz -->
+  <rect x="432" y="560" width="160" height="254" rx="40" fill="url(#door)"/>
+  <path d="M528 598 L470 700 L510 700 L494 776 L556 668 L516 668 Z" fill="#ffd60a"/>
+</svg>

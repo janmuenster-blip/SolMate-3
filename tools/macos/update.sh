@@ -60,13 +60,20 @@ esac
 # Nur ein Lauf gleichzeitig
 LOCK="$STATE_DIR/lock"
 if ! mkdir "$LOCK" 2>/dev/null; then
-  if [ -n "$(find "$LOCK" -maxdepth 0 -mmin +60 2>/dev/null)" ]; then rmdir "$LOCK"; mkdir "$LOCK"; else exit 0; fi
+  # Sperre eines abgebrochenen Laufs (Prozess existiert nicht mehr) oder älter als 60 min: übernehmen
+  OLD_PID="$(cat "$LOCK/pid" 2>/dev/null)"
+  if { [ -n "$OLD_PID" ] && ! kill -0 "$OLD_PID" 2>/dev/null; } || [ -n "$(find "$LOCK" -maxdepth 0 -mmin +60 2>/dev/null)" ]; then
+    rm -rf "$LOCK"; mkdir "$LOCK" || exit 0
+  else
+    exit 0
+  fi
 fi
+echo $$ > "$LOCK/pid"
 TESTDIR=""
 cleanup() {
   [ -n "$TESTDIR" ] && git -C "$REPO" worktree remove --force "$TESTDIR" >/dev/null 2>&1
   [ -n "$TESTDIR" ] && rm -rf "$TESTDIR"
-  rmdir "$LOCK" 2>/dev/null
+  rm -rf "$LOCK" 2>/dev/null
 }
 trap cleanup EXIT
 

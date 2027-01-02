@@ -29,7 +29,7 @@ RADON_GEMEINDEN = {
 }
 
 # Hier zählt eine Auskunft vom Amt mehr als die Karte; die übrigen Karten sind nicht überschreibbar.
-ERFRAGBAR = {"bebaubarkeit", "starkregen", "altlasten", "baulasten", "grundbuch", "denkmal"}
+ERFRAGBAR = {"bebaubarkeit", "starkregen", "altlasten", "baulasten", "grundbuch"}
 MANUELL = {"gut": 10, "einschraenkung": 5, "kritisch": 0}
 
 
@@ -81,7 +81,7 @@ def laerm(strasse_db: int | None, flug_db: int | None, bahn_db: int | None,
     if not texte:
         texte.append("Kein Lärm kartiert, keine Bahnstrecke und keine größere Straße in der Nähe.")
     texte.append("Kartiert sind nur stark befahrene Strecken – vor Ort zu verschiedenen Zeiten hinhören.")
-    return note(min(noten), " ".join(texte), quelle="LUBW Lärmkartierung (Flug und Schiene: 2017), LGL ATKIS")
+    return note(min(noten), " ".join(texte), quelle="Umweltbundesamt Lärmkartierung, LGL ATKIS")
 
 
 def strom(abstand: float | None) -> dict:
@@ -165,6 +165,29 @@ def bebaubarkeit(fnp: str | None, bplan: dict | None, bebaut: bool, gewerbe_m: f
     return note(1, f"{fnp}: Wohnbau ist hier nicht vorgesehen.{zusatz}", quelle=q, grenze=3)
 
 
+def denkmal(bau: str | None, gesamtanlage: bool, archaeologie: bool, grabung: bool, nachbar_m: float | None) -> dict:
+    """`bau` = Kurztext des Baudenkmals auf dem Flurstück (auch leer), None = keines."""
+    q = "Landesamt für Denkmalpflege BW"
+    noten, texte = [10], []
+    if bau is not None:
+        noten.append(2)
+        texte.append("Baudenkmal auf dem Flurstück" + (f" ({bau})" if bau else "")
+                     + ". Umbau und Abriss brauchen eine Genehmigung.")
+    if grabung:
+        noten.append(3)
+        texte.append("Grabungsschutzgebiet: Erdarbeiten nur mit Genehmigung.")
+    if archaeologie:
+        noten.append(4)
+        texte.append("Archäologisches Kulturdenkmal kartiert: Grabung vor dem Bau möglich, kostet Zeit und Geld.")
+    if gesamtanlage:
+        noten.append(5)
+        texte.append("Geschützte Gesamtanlage: Auflagen für Fassade und Dach.")
+    if bau is None and nachbar_m is not None:
+        noten.append(8)
+        texte.append(f"Baudenkmal in {_meter(nachbar_m)}, Rücksicht auf dessen Umgebung nötig.")
+    return note(min(noten), " ".join(texte) or "Kein Denkmal und kein Grabungsschutzgebiet verzeichnet.", quelle=q)
+
+
 def starkregen(gewaesser_m: float | None) -> dict:
     """Für BW gibt es keinen landesweiten Dienst: nur Warnhinweis, nie Entwarnung."""
     q = "LGL ATKIS (Gewässer); Karte bei der Gemeinde"
@@ -175,9 +198,9 @@ def starkregen(gewaesser_m: float | None) -> dict:
 
 
 def preis(kaufpreis: float | None, flaeche: float | None, richtwert: float | None) -> dict:
-    q = "Eigene Eingabe, Bodenrichtwert aus BORIS-BW"
+    q = "Eigene Eingabe"
     if not richtwert:
-        return note(None, "Bodenrichtwert aus BORIS-BW eintragen.", quelle=q)
+        return note(None, "Bodenrichtwert eintragen.", quelle=q)
     if not kaufpreis or not flaeche:
         return note(None, "Kein Angebotspreis eingetragen, daher nur Kostenschätzung nach Bodenrichtwert.", quelle=q)
     v = kaufpreis / flaeche / richtwert
@@ -193,7 +216,6 @@ def manuell_offen(schluessel: str) -> dict:
         "altlasten": "Formlose Auskunft beim Landratsamt (Bodenschutz- und Altlastenkataster) anfordern.",
         "baulasten": "Steht nicht im Grundbuch. Baulastenverzeichnis bei der Gemeinde einsehen.",
         "grundbuch": "Aktuellen Grundbuchauszug vom Verkäufer verlangen: Wegerechte, Leitungsrechte, Nutzungsrechte.",
-        "denkmal": "Kein landesweiter Dienst. Bei der unteren Denkmalschutzbehörde oder Gemeinde nachfragen.",
     }.get(schluessel, "Noch nicht geprüft."))
 
 

@@ -29,7 +29,7 @@ class Falsch:
     """Ersatz für die amtlichen Dienste."""
     def __init__(self):
         self.ebenen = {"v_al_flurstueck": [flst("1", m(-15, -15, 15, 15))]}
-        self.lubw_treffer, self.kaputt = {}, set()
+        self.lubw_treffer, self.kaputt, self.laerm = {}, set(), {}
 
     async def lgl(self, url, typ, bbox, **kw):
         if typ in self.kaputt:
@@ -38,6 +38,9 @@ class Falsch:
 
     async def raumordnung(self, url, typ, bbox, anzahl=0):
         return self.ebenen.get(typ, [])
+
+    async def uba_laerm(self, ebene, geom):
+        return self.laerm.get(ebene)
 
     async def lubw(self, layer, geom, *, umkreis=0):
         t = self.lubw_treffer.get(layer, [])
@@ -93,6 +96,27 @@ async def test_hochwasser_nur_am_rand():
     assert (await analyse.analysiere(d, 9.0, 48.6))["karten"]["hochwasser"]["grenze"] == 3
 
 
+async def test_ballungsraumlaerm_und_denkmal():
+    d = Falsch()
+    d.laerm = {4210: 65, 5110: 55}
+    d.ebenen["v_bau_kunstdenkmalpflege_kulturdenkmale"] = [{"geom": m(25, 0, 30, 5), "properties": {"info": "Villa\rText"}}]
+    k = (await analyse.analysiere(d, 9.0, 48.6))["karten"]
+    assert k["laerm"]["note"] == 3 and "Schienenlärm ab 55" in k["laerm"]["text"]
+    assert k["denkmal"]["note"] == 8 and "10 m" in k["denkmal"]["text"]
+    d.ebenen["v_bau_kunstdenkmalpflege_kulturdenkmale"][0]["geom"] = m(0, 0, 5, 5)
+    k = (await analyse.analysiere(d, 9.0, 48.6))["karten"]
+    assert k["denkmal"]["note"] == 2 and "(Villa)" in k["denkmal"]["text"]
+
+
+async def test_laermklassen_lesen(monkeypatch):
+    d = Dienste(None)
+
+    async def antwort(*_):
+        return [{"category": "Lden7074"}, {"category": "LdenGreaterThan75"}]
+    monkeypatch.setattr(d, "_arcgis", antwort)
+    assert await d.uba_laerm(4210, None) == 75
+
+
 async def test_flaechennutzungsplan_groesster_anteil_und_freileitung():
     d = Falsch()
     d.ebenen["fnp0"] = [{"geom": m(-15, -15, -10, 15), "properties": {"oa_nr_t": "gewerbliche Baufläche (G) Bestand"}},
@@ -130,7 +154,7 @@ async def client():
 async def test_merken_bewerten_loeschen(client):
     d = await (await client.get("/api/analyse?lon=9.0&lat=48.6")).json()
     assert d["gemerkt"] is None and d["kosten"] is None and d["angaben"]["flaeche"] == 900
-    a = d["angaben"] | {"richtwert": 500, "link": "javascript:alert(1)", "auskunft": {"denkmal": "gut"}}
+    a = d["angaben"] | {"richtwert": 500, "link": "javascript:alert(1)", "auskunft": {"altlasten": "gut"}}
     r = await client.post("/api/merkliste", json={"flurstueck": d["flurstueck"], "karten": d["karten"], "angaben": a})
     assert r.status == 200
     m1, = await (await client.get("/api/merkliste")).json()

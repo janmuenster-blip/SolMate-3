@@ -15,7 +15,7 @@ const note1 = n => n.toLocaleString('de-DE', {maximumFractionDigits: 1});
 const stufe = n => n == null ? 'offen' : n >= 7.5 ? 'gut' : n >= 5 ? 'pruefen' : 'kritisch';
 const STUFE = {gut: 'Gut geeignet', pruefen: 'Genauer prüfen', kritisch: 'Kritisch', offen: 'Noch offen'};
 const BORIS = 'https://www.gutachterausschuesse-bw.de/borisbw/?lang=de';
-const ERFRAGBAR = ['bebaubarkeit', 'starkregen', 'altlasten', 'baulasten', 'grundbuch', 'denkmal'];
+const ERFRAGBAR = ['bebaubarkeit', 'starkregen', 'altlasten', 'baulasten', 'grundbuch'];
 
 async function api(pfad, opt = {}) {
   let r;
@@ -37,9 +37,10 @@ async function api(pfad, opt = {}) {
 /* ---------- Karte ---------- */
 const map = L.map('map', {zoomControl: false, maxZoom: 20, minZoom: 7});
 L.control.zoom({position: 'topleft', zoomInTitle: 'Vergrößern', zoomOutTitle: 'Verkleinern'}).addTo(map);
-let start = [48.65, 9.0, 8];
-try { start = JSON.parse(localStorage.getItem('ausschnitt')) || start; } catch (_) { /* Standard */ }
-map.setView([start[0], start[1]], start[2]);
+const STUTTGART = [[48.692, 9.039], [48.867, 9.316]];   // Startansicht, danach gilt der zuletzt gesehene Ausschnitt
+let start = null;
+try { start = JSON.parse(localStorage.getItem('ausschnitt')); } catch (_) { /* Standard */ }
+if (start) map.setView([start[0], start[1]], start[2]); else map.fitBounds(STUTTGART);
 map.on('moveend', () => {
   const c = map.getCenter();
   try { localStorage.setItem('ausschnitt', JSON.stringify([c.lat, c.lng, map.getZoom()])); } catch (_) { /* privat */ }
@@ -51,10 +52,11 @@ const Arcgis = L.TileLayer.extend({
   getTileUrl(k) {
     const s = this.getTileSize(), a = k.scaleBy(s), z = k.z;
     const p = [map.options.crs.project(map.unproject(a, z)), map.options.crs.project(map.unproject(a.add(s), z))];
-    return `https://rips-gdi.lubw.baden-wuerttemberg.de/arcgis/rest/services/${this.options.dienst}/MapServer/export?bbox=${p[0].x},${p[1].y},${p[1].x},${p[0].y}&bboxSR=3857&imageSR=3857&size=256,256&format=png32&transparent=true&f=image&layers=show:${this.options.ebenen}`;
+    return `${this.options.basis}${this.options.dienst}/MapServer/export?bbox=${p[0].x},${p[1].y},${p[1].x},${p[0].y}&bboxSR=3857&imageSR=3857&size=256,256&format=png32&transparent=true&f=image&layers=show:${this.options.ebenen}`;
   }
 });
-const lubw = (dienst, ebenen = '0', o = {}) => new Arcgis('', {dienst, ebenen, opacity: .6, maxZoom: 20, attribution: 'LUBW', ...o});
+const lubw = (dienst, ebenen = '0', o = {}) => new Arcgis('', {basis: 'https://rips-gdi.lubw.baden-wuerttemberg.de/arcgis/rest/services/', dienst, ebenen, opacity: .6, maxZoom: 20, attribution: 'LUBW', ...o});
+const uba = ebenen => new Arcgis('', {basis: 'https://datahub.uba.de/server/rest/services/', dienst: 'VeLa/LK', ebenen, opacity: .55, maxZoom: 20, attribution: 'Umweltbundesamt'});
 const grund = {
   'Karte': L.tileLayer('https://sgx.geodatenzentrum.de/wmts_basemapde/tile/1.0.0/de_basemapde_web_raster_farbe/default/GLOBAL_WEBMERCATOR/{z}/{y}/{x}.png', {maxZoom: 20, maxNativeZoom: 18, attribution: '© basemap.de / BKG'}),
   'Luftbild': wms(LGL + 'ATKIS_DOP_20_C', 'IMAGES_DOP_20_RGB', {transparent: false, format: 'image/jpeg', attribution: 'LGL, www.lgl-bw.de'})
@@ -63,7 +65,10 @@ const ueber = {
   'Flurstücke': wms(LGL + 'ALKIS_Basis_transparent', 'nora:ALKIS_Basis_transparent', {minZoom: 16, attribution: 'LGL, www.lgl-bw.de, dl-de/by-2-0'}),
   'Hochwasser HQ100': lubw('wms/UIS_0100000026600003'),
   'Hochwasser extrem': lubw('wms/UIS_0100000026600004', '0', {opacity: .45}),
-  'Straßenlärm': lubw('wfs/Umgebungslaermkartierung_Strassenenverkehrslaerm_24_Stunden'),
+  'Straßenlärm': uba('4110,4210'),
+  'Schienenlärm': uba('5110,5210'),
+  'Fluglärm': uba('6110,6210'),
+  'Baudenkmale': wms('https://owsproxy.lgl-bw.de/owsproxy/ows/WMS_LAD_Kulturdenkmale_Bau_Kunstdenkmalpflege', 'lad:bau_und_kunstdenkmalpflege_kulturdenkmale,lad:bau_und_kunstdenkmalpflege_gesamtanlagen', {opacity: .6, attribution: 'Landesamt für Denkmalpflege BW'}),
   'Flächennutzungsplan': wms(RO + 'org.1.893a6cec-c94d-46bc-8b73-f46e29232f43_wms', 'fnp0', {opacity: .55, attribution: 'Geoportal Raumordnung BW'}),
   'Bebauungspläne': wms(RO + 'org.1.89ce64b3-5e63-440c-ae65-cbbe2f7a08c0_wms', 'bplgelt', {opacity: .55, attribution: 'Geoportal Raumordnung BW'}),
   'Windkraft-Vorranggebiete': wms(RO + 'org.1.09570b44-6616-4482-8680-90743239483d_wms', 'pg_8174_windenergie', {opacity: .7, attribution: 'Geoportal Raumordnung BW'}),
@@ -79,7 +84,7 @@ function legende() {
   box.replaceChildren();
   for (const [name, ebene] of Object.entries(ueber)) {
     if (!map.hasLayer(ebene) || name === 'Flurstücke') continue;
-    box.append(el('div', {}, name === 'Straßenlärm' ? 'Straßenlärm ab 55 dB(A)' : name));
+    box.append(el('div', {}, name.endsWith('lärm') ? name + ' ab 55 dB(A)' : name));
     if (LEGENDE[name]) box.append(el('img', {src: LEGENDE[name], alt: 'Legende ' + name, style: 'max-width:100%;background:#fff'}));
   }
   box.hidden = !box.childNodes.length;
@@ -225,7 +230,7 @@ function zeichneErgebnis() {
   ...(d.kosten.basis === 'angebot' && d.kosten.nach_richtwert ? [el('p', {class: 'klein leise'}, `Zum Vergleich: Grundstück nach Bodenrichtwert ${euro(d.kosten.nach_richtwert)}.`)] : []));
 }
 function zeichnePanel() {
-  const d = aktuell, f = d.flurstueck, v = d.vorschlag;
+  const d = aktuell, f = d.flurstueck, v = d.vorschlag, stuttgart = f.gemeinde_id === 8111000;
   const vorschlag = v && !d.angaben.richtwert ? el('p', {class: 'klein breit'}, `${v.richtwert.toLocaleString('de-DE')} €/m² hast du ${v.meter} m entfernt eingetragen. `,
     el('button', {class: 'text', type: 'button', onclick: e => { d.angaben.richtwert = v.richtwert; $('[data-key=richtwert]').value = v.richtwert.toLocaleString('de-DE'); e.target.closest('p').remove(); rechne(); }}, 'Übernehmen')) : null;
   $('#panel').replaceChildren(
@@ -235,7 +240,7 @@ function zeichnePanel() {
     ...(d.fehler.length ? [el('p', {class: 'hinweis klein'}, 'Nicht erreichbar: ' + d.fehler.join(', ') + '. ', el('button', {class: 'text', onclick: () => waehle(f.lat, f.lon)}, 'Erneut abfragen'))] : []),
     ...d.hinweise.map(h => el('p', {class: 'hinweis klein'}, h)),
     el('div', {class: 'block stapel'}, el('h3', {}, 'Kosten'),
-      el('p', {class: 'klein'}, 'Den Bodenrichtwert gibt es nur im Portal: ', el('a', {href: BORIS, target: '_blank', rel: 'noopener'}, 'BORIS-BW öffnen'), `, dort nach ${f.gemeinde}, Flurstück ${f.nummer} suchen und den Wert hier eintragen.`),
+      el('p', {class: 'klein'}, 'Den Bodenrichtwert gibt es nur im Portal: ', el('a', {href: stuttgart ? 'https://www.stuttgart.de/bodenrichtwerte' : BORIS, target: '_blank', rel: 'noopener'}, stuttgart ? 'Bodenrichtwerte der Stadt Stuttgart' : 'BORIS-BW öffnen'), `, dort nach ${f.gemarkung}, Flurstück ${f.nummer} suchen und den Wert hier eintragen.`),
       el('div', {class: 'felder'}, feld('richtwert', 'Bodenrichtwert (€/m²)', {ph: 'z. B. 650'}), feld('kaufpreis', 'Angebotspreis (€)', {ph: 'falls bekannt'}), vorschlag),
       el('div', {id: 'kosten'}),
       el('details', {}, el('summary', {}, 'Annahmen anpassen'), el('div', {class: 'felder'},

@@ -22,15 +22,16 @@ Die Merkliste liegt in `~/.local/share/grundstuecke-app/daten.sqlite`.
 
 | Prüfpunkt | Quelle | automatisch |
 |---|---|---|
-| Lärm | LUBW Lärmkartierung, Abstand zu Bahn und größeren Straßen (LGL ATKIS) | ja |
+| Lärm | Umweltbundesamt Lärmkartierung inkl. Ballungsräume, Abstand zu Bahn und größeren Straßen (LGL ATKIS) | ja |
 | Überschwemmung | LUBW Hochwassergefahrenkarten HQ10, HQ100, Extrem | ja |
 | Flächennutzungsplan, Bebauungsplan | Geoportal Raumordnung BW (AROK), dazu Natur- und Landschaftsschutz (LUBW) | ja |
 | Stromleitungen | LGL ATKIS, Freileitungen | ja |
 | Windenergie | Regionalpläne (PlanAtlas BW), LUBW Windkraft-Bestand | ja |
 | Radon | 29 Vorsorgegebiete laut Allgemeinverfügung 2021, fest hinterlegt | ja |
-| Bodenrichtwert | BORIS-BW, kein offener Dienst gefunden: Wert von Hand eintragen | nein |
+| Denkmal | Landesamt für Denkmalpflege: Bau- und Bodendenkmale, Gesamtanlagen | ja |
+| Bodenrichtwert | BORIS-BW bzw. Portal der Stadt Stuttgart, kein offener Dienst gefunden: Wert von Hand eintragen | nein |
 | Starkregen | kein landesweiter Dienst: nur Warnung bei Bach in der Nähe, sonst Auskunft eintragen | teilweise |
-| Denkmal, Altlasten, Baulasten, Grundbuch Abt. II | Auskunft der Ämter eintragen | nein |
+| Altlasten, Baulasten, Grundbuch Abt. II | Auskunft der Ämter eintragen | nein |
 
 ## Bewertung
 
@@ -45,7 +46,7 @@ Ab 7,5 „gut geeignet“, ab 5 „genauer prüfen“, darunter „kritisch“.
 - Baulücken sind unbebaute Flurstücke auf Wohnbau- oder Mischflächen (250–2.000 m², mindestens 11 m breit). Darunter sind
   auch Gärten, die zum Nachbarhaus gehören. Ob etwas verkauft wird, steht in keiner amtlichen Karte.
 - Nicht jede Gemeinde hat alle Pläne im Geoportal. „Kein Bebauungsplan gefunden“ heißt nicht, dass es keinen gibt.
-- Lärm ist nur an stark befahrenen Strecken kartiert, Flug- und Schienenlärm mit Stand 2017.
+- Lärm ist außerhalb der Großstädte nur an stark befahrenen Strecken kartiert.
 - Keine Rechtsauskunft und kein Wertgutachten.
 
 ## Entwicklung
@@ -54,5 +55,5 @@ Ab 7,5 „gut geeignet“, ab 5 „genauer prüfen“, darunter „kritisch“.
 pip install -e '.[dev]' && pytest
 ```
 
-Die Tests laufen ohne Internet. Lizenzen der Daten: LGL, www.lgl-bw.de (dl-de/by-2-0); LUBW; Geoportal Raumordnung BW;
+Die Tests laufen ohne Internet. Lizenzen der Daten: LGL, www.lgl-bw.de (dl-de/by-2-0); LUBW; Umweltbundesamt; Landesamt für Denkmalpflege BW; Geoportal Raumordnung BW;
 © basemap.de / BKG; Adresssuche © OpenStreetMap-Mitwirkende.

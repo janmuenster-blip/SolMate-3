@@ -1,4 +1,4 @@
-"""Abfragen der amtlichen Geodienste (LGL, LUBW, Geoportal Raumordnung) und der Adresssuche.
+"""Abfragen der amtlichen Geodienste (LGL, LUBW, UBA, Denkmalpflege, Geoportal Raumordnung) und der Adresssuche.
 
 Alle Geometrien kommen als WGS84 (Länge, Breite) herein und werden mit `Ebene` in ein lokales
 Meter-Raster umgerechnet; auf den hier üblichen Entfernungen (< 5 km) ist das genau genug.
@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import math
+import re
 import time
 import xml.etree.ElementTree as ET
 
@@ -20,6 +21,9 @@ from shapely.ops import unary_union
 ALKIS = "https://owsproxy.lgl-bw.de/owsproxy/wfs/WFS_LGL-BW_ALKIS"
 ATKIS = "https://owsproxy.lgl-bw.de/owsproxy/wfs/WFS_LGL-BW_ATKIS_Basis-DLM"
 LUBW = "https://rips-gdi.lubw.baden-wuerttemberg.de/arcgis/rest/services/"
+UBA = "https://datahub.uba.de/server/rest/services/VeLa/LK/MapServer/"
+BAUDENKMAL = "https://owsproxy.lgl-bw.de/owsproxy/wfs/WFS_LAD_Kulturdenkmale_Bau_Kunstdenkmalpflege"
+ARCHAEOLOGIE = "https://owsproxy.lgl-bw.de/owsproxy/wfs/WFS_LAD_Archaeologische_Kulturdenkmale_BW"
 RAUM = "https://www.geoportal-raumordnung-bw.de/ows/services/"
 FNP = RAUM + "org.1.893a6cec-c94d-46bc-8b73-f46e29232f43_wfs"
 BPL = RAUM + "org.1.89ce64b3-5e63-440c-ae65-cbbe2f7a08c0_wfs"
@@ -132,7 +136,7 @@ class Dienste:
         self._cache.pop(url + json.dumps(params, sort_keys=True), None)
 
     async def lgl(self, url: str, typ: str, bbox, *, cql: str = "", anzahl: int = 5000) -> list[dict]:
-        params = {"service": "WFS", "version": "2.0.0", "request": "GetFeature", "typeNames": "nora:" + typ,
+        params = {"service": "WFS", "version": "2.0.0", "request": "GetFeature", "typeNames": ("" if "_LAD_" in url else "nora:") + typ,
                   "outputFormat": "application/json", "srsName": "EPSG:4326", "count": str(anzahl)}
         if cql:
             w, s, o, n = bbox
@@ -161,7 +165,20 @@ class Dienste:
         return features
 
     async def lubw(self, layer: str, geom, *, umkreis: float = 0) -> list[dict]:
-        """Attribute aller LUBW-Objekte, die eine WGS84-Geometrie schneiden (optional mit Umkreis)."""
+        return await self._arcgis(LUBW + layer, geom, umkreis)
+
+    async def uba_laerm(self, ebene: int, geom) -> int | None:
+        """Lauteste Lden-Klasse (Untergrenze in dB) der bundesweiten Lärmkartierung an einer Stelle."""
+        werte = []
+        for a in await self._arcgis(f"{UBA}{ebene}", geom, 0):
+            treffer = re.search(r"Lden\D*(\d{2})", str(a.get("category")))
+            if not treffer:
+                raise DienstFehler("unbekannte Lärmklasse")
+            werte.append(int(treffer[1]))
+        return max(werte, default=None)
+
+    async def _arcgis(self, layer: str, geom, umkreis: float) -> list[dict]:
+        """Attribute aller Objekte, die eine WGS84-Geometrie schneiden (optional mit Umkreis)."""
         if geom.geom_type == "Point":
             g, art = f"{geom.x:.7f},{geom.y:.7f}", "esriGeometryPoint"
         else:
@@ -172,7 +189,7 @@ class Dienste:
                   "spatialRel": "esriSpatialRelIntersects", "returnGeometry": "false", "f": "json"}
         if umkreis:
             params |= {"distance": str(umkreis), "units": "esriSRUnit_Meter"}
-        url = f"{LUBW}{layer}/query"
+        url = f"{layer}/query"
         try:
             daten = json.loads(await self._text(url, params, post=True))
             return [f["attributes"] for f in daten["features"]]

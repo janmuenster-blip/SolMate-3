@@ -10,7 +10,7 @@ from shapely.geometry import Point, mapping
 from shapely.strtree import STRtree
 
 from . import bewertung as b
-from .dienste import ALKIS, ATKIS, BPL, FNP, REGIONALPLAN, DienstFehler, Dienste, Ebene
+from .dienste import ALKIS, ARCHAEOLOGIE, ATKIS, BAUDENKMAL, BPL, FNP, REGIONALPLAN, DienstFehler, Dienste, Ebene
 
 LOG = logging.getLogger(__name__)
 
@@ -76,21 +76,16 @@ async def analysiere(d: Dienste, lon: float, lat: float) -> dict:
         return b.hochwasser(hq10, hq100, extrem, nur_rand)
 
     async def laerm():
-        strasse, rand, inspire, bahn, strassen = await asyncio.gather(
-            d.lubw("wfs/Umgebungslaermkartierung_Strassenenverkehrslaerm_24_Stunden/MapServer/0", mitte),
-            d.lubw("wfs/Umgebungslaermkartierung_Strassenenverkehrslaerm_24_Stunden/MapServer/0", innen),
-            d.lubw("GDI/INSPIRE_Gesundheit_Laerm/MapServer/6", mitte),
+        # UBA-Ebenen: je einmal Hauptlärmquellen und Ballungsräume (Stuttgart, Karlsruhe, Mannheim …)
+        ebenen = (4110, 4210, 5110, 5210, 6110, 6210)
+        *mitten, rand1, rand2, bahn, strassen = await asyncio.gather(
+            *(d.uba_laerm(e, mitte) for e in ebenen), *(d.uba_laerm(e, innen) for e in (4110, 4210)),
             d.lgl(ATKIS, "v_verkehrslinie", wand(pm, 500), cql="objektart='Bahnstrecke'"),
             d.lgl(ATKIS, "v_verkehrslinie", wand(pm, 800),
                   cql="objektart IN ('Strassenachse','Fahrbahnachse') AND klasse<>'Gemeindestraße'"))
 
-        def pegel(wort):
-            werte = [a["MEASURE"] for a in inspire
-                     if wort in (a.get("OBJEKTART") or "") and "Lden" in a["OBJEKTART"] and a.get("MEASURE") is not None]
-            return max(werte, default=None)
-
-        def klasse(treffer):
-            return max([a["DB_LOW"] for a in treffer if a.get("DB_LOW") is not None], default=None)
+        def lauter(*werte):
+            return max((w for w in werte if w is not None), default=None)
         b_m = _abstand([x for x in bahn if "Tunnel" not in str(x["properties"].get("bauwerk_name"))], pm, ebene)
         klassen = ("autobahn", "bundesstraße", "landesstraße", "kreisstraße")
         gross = [x for x in strassen if any(k in str(x["properties"].get("klasse")).lower() for k in klassen)
@@ -98,7 +93,8 @@ async def analysiere(d: Dienste, lon: float, lat: float) -> dict:
         autobahn = _abstand([x for x in gross if "autobahn" in str(x["properties"]["klasse"]).lower()], pm, ebene)
         s_m = autobahn if autobahn and autobahn[0] < 800 else _abstand(gross, pm, ebene)
         art = str(s_m[1]["properties"]["klasse"]).split(",")[0] if s_m else ""
-        return b.laerm(klasse(strasse), pegel("Air"), pegel("Rail"), b_m and b_m[0], s_m and s_m[0], art, klasse(rand))
+        return b.laerm(lauter(*mitten[:2]), lauter(*mitten[4:]), lauter(*mitten[2:4]),
+                       b_m and b_m[0], s_m and s_m[0], art, lauter(rand1, rand2))
 
     async def strom():
         linien = await d.lgl(ATKIS, "v_versorgungslinie", wand(pm, 500))
@@ -119,6 +115,21 @@ async def analysiere(d: Dienste, lon: float, lat: float) -> dict:
         wasser = await d.lgl(ATKIS, "v_gewaesserlinie", wand(pm, 60))
         a = _abstand(wasser, pm, ebene)
         return b.starkregen(a and a[0])
+
+    async def denkmal():
+        bau, anlagen, archaeo, grabung = await asyncio.gather(
+            d.lgl(BAUDENKMAL, "v_bau_kunstdenkmalpflege_kulturdenkmale", wand(pm, 50)),
+            d.lgl(BAUDENKMAL, "v_bau_kunstdenkmalpflege_gesamtanlagen", wand(pm, 1)),
+            d.lgl(ARCHAEOLOGIE, "v_archaeologie_kulturdenkmale", wand(pm, 1)),
+            d.lgl(ARCHAEOLOGIE, "v_archaeologie_grabungsschutzgebiete", wand(pm, 1)))
+
+        def darauf(features):
+            return [x for x in features if ebene.hin(x["geom"]).intersects(innen_m)]
+        treffer = darauf(bau)
+        name = "".join(str(treffer[0]["properties"].get("info") or "").splitlines()[:1])[:120] if treffer else None
+        a = _abstand(bau, pm, ebene)
+        return b.denkmal(name, bool(darauf(anlagen)), bool(darauf(archaeo)), bool(darauf(grabung)),
+                         a[0] if a and a[0] <= 50 else None)
 
     gebaeude_aufgabe = asyncio.create_task(d.lgl(ALKIS, "v_al_gebaeude", wand(pm, 1)))
 
@@ -153,7 +164,7 @@ async def analysiere(d: Dienste, lon: float, lat: float) -> dict:
         return list(dict.fromkeys(out))
 
     namen = {"bebaubarkeit": bebaubarkeit, "hochwasser": hochwasser, "laerm": laerm, "strom": strom, "wind": wind,
-             "starkregen": starkregen}
+             "starkregen": starkregen, "denkmal": denkmal}
     ergebnisse = await asyncio.gather(*(fn() for fn in namen.values()), hinweise(), gebaeude_aufgabe,
                                       return_exceptions=True)
 

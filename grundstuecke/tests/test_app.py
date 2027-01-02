@@ -4,7 +4,7 @@ from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 from shapely.geometry import box, shape
 
-from grundstuecke_app import analyse, dienste
+from grundstuecke_app import analyse, dienste, portale
 from grundstuecke_app.dienste import DienstFehler, Dienste, Ebene, gml_features
 from grundstuecke_app.server import create_app
 from grundstuecke_app.speicher import Speicher
@@ -38,6 +38,9 @@ class Falsch:
 
     async def raumordnung(self, url, typ, bbox, anzahl=0):
         return self.ebenen.get(typ, [])
+
+    async def adresse_bei(self, lon, lat):
+        return {"strasse": "Musterweg", "plz": "70597", "ort": "Stuttgart", "ortsteil": "Degerloch"}
 
     async def uba_laerm(self, ebene, geom):
         return self.laerm.get(ebene)
@@ -164,6 +167,38 @@ async def test_merken_bewerten_loeschen(client):
     assert (await client.delete(f"/api/merkliste/{m1['id']}")).status == 200
     assert await (await client.get("/api/merkliste")).json() == []
     assert (await client.delete("/api/merkliste/99")).status == 404
+
+
+def test_portaladressen():
+    a = {"strasse": "Epplestraße", "plz": "70567", "ort": "Stuttgart", "ortsteil": "Möhringen"}
+    g = {p["key"]: p["url"] for p in portale.suchen(9.17, 48.72, a, 512, haus=False)}
+    h = {p["key"]: p["url"] for p in portale.suchen(9.17, 48.72, a, 512, haus=True)}
+    assert tuple(g) == portale.PORTALE
+    assert g["immoscout"].endswith("/radius/grundstueck-kaufen?geocoordinates=48.72000;9.17000;1.0")
+    assert g["immowelt"].endswith("/suche/stuttgart-moehringen/grundstuecke/kaufen") and "/haeuser/" in h["immowelt"]
+    assert g["kleinanzeigen"].endswith("/s-grundstuecke-garten/stuttgart/m%C3%B6hringen/k0c207l9280")
+    assert h["ohnemakler"].endswith("/haus-kaufen/baden-wurttemberg/stuttgart-mohringen/")
+    assert "Epplestra%C3%9Fe" in g["web"] and "512" in g["web"]
+    b = portale.suchen(8.87, 48.59, a | {"ort": "Herrenberg", "ortsteil": ""}, None, haus=False)
+    assert b[1]["url"].endswith("/suche/herrenberg/grundstuecke/kaufen") and b[2]["url"].endswith("/herrenberg/k0c207")
+
+
+async def test_inserat_und_portale(client):
+    falsch = Falsch()
+    falsch.ebenen["v_al_flurstueck"] = [flst("weg", m(0, 0, 300, 3), 900), flst("haus", m(0, 20, 30, 50)), flst("frei", m(50, 20, 80, 50))]
+    falsch.ebenen["v_al_gebaeude"] = [haus(m(5, 25, 15, 35))]
+    d = await analyse.nach_flaeche(falsch, (8.99, 48.59, 9.01, 48.61), 900)
+    assert {f["properties"]["nummer"]: f["properties"]["bebaut"] for f in d["features"]} == {"haus": True, "frei": False}
+    with pytest.raises(ValueError):
+        await analyse.nach_flaeche(falsch, (8, 48, 9, 49), 900)
+    assert (await client.get("/api/inserat?bbox=9,48.6,9.01,48.61&flaeche=abc")).status == 400
+    p = await (await client.get("/api/portale?lon=9&lat=48.6&flaeche=900")).json()
+    assert p["adresse"]["ortsteil"] == "Degerloch" and len(p["haus"]) == len(p["grundstueck"]) == 6
+    a = await (await client.get("/api/analyse?lon=9.0&lat=48.6")).json()
+    stand = {"immoscout": {"stand": "gefunden", "datum": "2027-01-02"}, "boese": {"stand": "gefunden"}, "web": {"stand": "x"}}
+    await client.post("/api/merkliste", json={"flurstueck": a["flurstueck"], "karten": a["karten"], "angaben": a["angaben"] | {"portale": stand}})
+    m1, = await (await client.get("/api/merkliste")).json()
+    assert m1["angaben"]["portale"] == {"immoscout": stand["immoscout"]}
 
 
 async def test_eingabepruefung(client):

@@ -28,7 +28,7 @@ RAUM = "https://www.geoportal-raumordnung-bw.de/ows/services/"
 FNP = RAUM + "org.1.893a6cec-c94d-46bc-8b73-f46e29232f43_wfs"
 BPL = RAUM + "org.1.89ce64b3-5e63-440c-ae65-cbbe2f7a08c0_wfs"
 REGIONALPLAN = RAUM + "org.1.09570b44-6616-4482-8680-90743239483d_wfs"
-NOMINATIM = "https://nominatim.openstreetmap.org/search"
+NOMINATIM = "https://nominatim.openstreetmap.org/"
 
 GML = "{http://www.opengis.net/gml/3.2}"
 WFS = "{http://www.opengis.net/wfs/2.0}"
@@ -200,14 +200,32 @@ class Dienste:
     async def adresse(self, text: str) -> list[dict]:
         params = {"q": text, "format": "jsonv2", "limit": "6", "countrycodes": "de", "bounded": "1",
                   "viewbox": "7.5,49.8,10.5,47.5", "accept-language": "de"}
+        try:
+            return [{"name": d["display_name"], "lat": float(d["lat"]), "lon": float(d["lon"])}
+                    for d in await self._osm("search", params)]
+        except (ValueError, KeyError, TypeError) as e:
+            raise DienstFehler("unerwartete Antwort der Adresssuche") from e
+
+    async def adresse_bei(self, lon: float, lat: float) -> dict:
+        """Straße, Ortsteil und Ort an einer Stelle (für die Portalsuche)."""
+        d = await self._osm("reverse", {"lat": f"{lat:.6f}", "lon": f"{lon:.6f}", "format": "jsonv2", "zoom": "18",
+                                        "addressdetails": "1", "accept-language": "de"})
+        a = d.get("address") if isinstance(d, dict) else None
+        if not isinstance(a, dict):
+            raise DienstFehler("keine Adresse gefunden")
+        ort = a.get("city") or a.get("town") or a.get("village") or a.get("municipality") or ""
+        teil = (a.get("suburb") or a.get("city_district") or "").removeprefix(ort + "-")
+        return {"strasse": a.get("road") or "", "plz": a.get("postcode") or "", "ort": ort,
+                "ortsteil": "" if teil == ort else teil}
+
+    async def _osm(self, pfad: str, params: dict):
         async with self._nominatim:             # Nutzungsregel von OpenStreetMap: höchstens 1 Anfrage/s
             warten = 1.1 - (time.monotonic() - self._nominatim_zuletzt)
             if warten > 0:
                 await asyncio.sleep(warten)
             try:
-                daten = json.loads(await self._text(NOMINATIM, params, haltbar=86400))
-                return [{"name": d["display_name"], "lat": float(d["lat"]), "lon": float(d["lon"])} for d in daten]
-            except (ValueError, KeyError, TypeError) as e:
+                return json.loads(await self._text(NOMINATIM + pfad, params, haltbar=86400))
+            except ValueError as e:
                 raise DienstFehler("unerwartete Antwort der Adresssuche") from e
             finally:
                 self._nominatim_zuletzt = time.monotonic()

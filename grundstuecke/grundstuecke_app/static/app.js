@@ -95,7 +95,8 @@ const auswahl = L.geoJSON(null, {style: {color: '#b93d26', weight: 3, fillColor:
 const lueckenEbene = L.geoJSON(null, {
   style: {color: '#1f5f99', weight: 2, fillColor: '#2f7fc4', fillOpacity: .32},
   onEachFeature: (f, l) => {
-    l.bindTooltip(`${f.properties.flaeche.toLocaleString('de-DE')} m²` + (f.properties.nebengebaeude ? ', Garage/Schuppen' : ''));
+    const p = f.properties;
+    l.bindTooltip(`${p.flaeche.toLocaleString('de-DE')} m²` + (p.nebengebaeude ? ', Garage/Schuppen' : p.bebaut ? ', bebaut' : ''));
   }
 }).addTo(map);
 const merkEbene = L.layerGroup().addTo(map);
@@ -113,6 +114,33 @@ $('#luecken').addEventListener('click', async () => {
     s.textContent = n ? `${n} unbebaute Flurstücke. Zum Bewerten antippen.` : 'Keine Baulücken zwischen 250 und 2.000 m² in diesem Ausschnitt.';
   } catch (e) { s.textContent = e.message; }
   knopf.disabled = false;
+});
+
+/* ---------- Inserat auf der Karte finden ---------- */
+const bboxText = () => { const b = map.getBounds(); return [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()].map(x => x.toFixed(6)); };
+$('#inserat').addEventListener('click', () => {
+  if (laufend) laufend.abort();
+  aktuell = null; auswahl.clearLayers();
+  const m2 = el('input', {inputmode: 'decimal', placeholder: 'z. B. 512', autocomplete: 'off'}), ca = el('input', {type: 'checkbox'});
+  const knopf = el('button', {class: 'haupt'}, 'Im Ausschnitt suchen'), liste = el('div', {role: 'status'});
+  $('#panel').replaceChildren(el('div', {class: 'stapel'}, el('h2', {}, 'Inserat auf der Karte finden'),
+    el('p', {}, 'Inserate verschweigen oft die Adresse, nennen aber die Grundstücksfläche. Zoome auf den Ort oder Stadtteil aus dem Inserat und gib die Fläche ein. Das geht für unbebaute und bebaute Grundstücke.'),
+    el('form', {class: 'stapel', onsubmit: async e => {
+      e.preventDefault();
+      const f = zahlAus(m2.value);
+      if (!f) { liste.replaceChildren(el('p', {}, 'Bitte die Grundstücksfläche eingeben, nicht die Wohnfläche.')); return; }
+      m2.blur(); knopf.disabled = true; liste.replaceChildren(el('p', {class: 'leise'}, 'Kataster wird durchsucht …'));
+      try {
+        const d = await api(`inserat?bbox=${bboxText()}&flaeche=${f}&ungefaehr=${ca.checked ? 1 : 0}`), n = d.features.length;
+        lueckenEbene.clearLayers().addData(d); $('#status').textContent = '';
+        liste.replaceChildren(el('p', {}, n ? `${n === 1 ? 'Ein Flurstück passt' : n + ' Flurstücke passen'}. Vergleiche Lage, Form und Luftbild mit dem Inserat.` :
+          'Kein Flurstück passt. Versuche „ungefähr“ oder einen größeren Ausschnitt. Manche Angebote bestehen aus mehreren Flurstücken.'),
+        ...d.features.map(({properties: p}) => el('button', {class: 'treffer', type: 'button', onclick: () => { map.setView([p.lat, p.lon], 18); waehle(p.lat, p.lon); }},
+          el('strong', {}, `${p.gemarkung} ${p.nummer}`), el('div', {class: 'klein leise'}, `${p.flaeche.toLocaleString('de-DE')} m², ${p.bebaut ? 'bebaut: ' + p.gebaeude : 'unbebaut'}`))));
+      } catch (x) { liste.replaceChildren(el('p', {}, x.message)); }
+      knopf.disabled = false;
+    }}, el('div', {class: 'felder'}, el('label', {class: 'breit'}, 'Grundstücksfläche laut Inserat (m²)', m2)), el('label', {class: 'haken'}, ca, 'Fläche ist nur ungefähr (± 3 %)'), knopf), liste));
+  $('#panel').scrollTop = 0;
 });
 
 /* ---------- Suche ---------- */
@@ -246,6 +274,7 @@ function zeichnePanel() {
       el('details', {}, el('summary', {}, 'Annahmen anpassen'), el('div', {class: 'felder'},
         feld('flaeche', 'Fläche (m²)'), feld('grunderwerbsteuer', 'Grunderwerbsteuer (%)', {ph: '5'}), feld('notar', 'Notar, Grundbuch (%)', {ph: '2'}),
         feld('makler', 'Makler (%)', {ph: '0'}), feld('erschliessung', 'Erschließung (€/m²)', {ph: '0, falls erschlossen'}), feld('sonstiges', 'Vermessung, Gutachten (€)', {ph: '5.000'})))),
+    el('div', {class: 'block stapel'}, el('h3', {}, 'Wird es gerade angeboten?'), portalBlock(d)),
     el('div', {class: 'block'}, el('h3', {}, 'Die 12 Prüfpunkte'), el('div', {id: 'kriterien'})),
     el('div', {class: 'block stapel'}, el('h3', {}, 'Merken'), el('div', {class: 'felder'},
       feld('titel', 'Bezeichnung', {zahl: false, breit: true, ph: `${f.gemarkung} ${f.nummer}`}), feld('link', 'Link zum Inserat', {zahl: false, breit: true}), feld('notiz', 'Notiz', {zahl: false, breit: true})),
@@ -262,6 +291,34 @@ async function merken() {
     ladeMarker();
   } catch (e) { m.textContent = e.message; }
   k.disabled = false;
+}
+
+/* ---------- Portale ---------- */
+function portalBlock(d) {
+  const f = d.flurstueck, ziel = el('div', {class: 'stapel'});
+  d.angaben.portale = d.angaben.portale || {};
+  let art = f.bebaut ? 'haus' : 'grundstueck', daten = null;
+  const zeichne = () => ziel.replaceChildren(
+    el('div', {class: 'umschalter', role: 'group', 'aria-label': 'Art der Suche'}, [['grundstueck', 'Grundstück'], ['haus', 'Haus mit Grundstück']].map(([k, t]) =>
+      el('button', {type: 'button', 'aria-pressed': String(art === k), onclick: () => { art = k; zeichne(); }}, t))),
+    el('p', {class: 'klein'}, 'Gesucht wird rund um ', el('strong', {}, [daten.adresse.strasse, [daten.adresse.plz, daten.adresse.ort].filter(Boolean).join(' '), daten.adresse.ortsteil].filter(Boolean).join(', ')), `. Achte auf ${f.flaeche.toLocaleString('de-DE')} m² Grundstücksfläche.`),
+    el('ul', {class: 'portale'}, daten[art].map(p => {
+      const alt = d.angaben.portale[p.key], datum = el('div', {class: 'klein leise'}, alt ? 'geprüft am ' + new Date(alt.datum).toLocaleDateString('de-DE') : '');
+      const s = el('select', {'aria-label': 'Ergebnis ' + p.name, onchange: () => {
+        if (s.value) { d.angaben.portale[p.key] = {stand: s.value, datum: new Date().toISOString().slice(0, 10)}; datum.textContent = 'geprüft heute'; }
+        else { delete d.angaben.portale[p.key]; datum.textContent = ''; }
+        if (s.value === 'gefunden') $('#meldung').textContent = 'Trage Preis und Link ein und speichere.';
+      }}, [['', 'Offen'], ['nichts', 'Nichts gefunden'], ['gefunden', 'Gefunden']].map(([v, t]) => el('option', {value: v, selected: (alt ? alt.stand : '') === v}, t)));
+      return el('li', {}, el('div', {}, el('a', {href: p.url, target: '_blank', rel: 'noopener noreferrer'}, p.name), el('div', {class: 'klein leise'}, p.hinweis)), el('div', {}, s, datum));
+    })),
+    el('p', {class: 'klein leise'}, 'Die Portale verbieten automatisches Auslesen in der Regel. Deshalb öffnest du die fertigen Suchen selbst und hältst das Ergebnis hier fest; es wird mit „Speichern“ in der Merkliste abgelegt.'));
+  const lade = async () => {
+    ziel.replaceChildren(el('p', {class: 'leise'}, 'Adresse wird ermittelt …'));
+    try { daten = await api(`portale?lon=${f.lon}&lat=${f.lat}&flaeche=${f.flaeche}`); zeichne(); }
+    catch (e) { ziel.replaceChildren(el('p', {}, e.message), el('button', {type: 'button', onclick: lade}, 'Erneut versuchen')); }
+  };
+  ziel.append(el('p', {class: 'klein'}, 'Fertige Suchen für ImmoScout24, Immowelt, Kleinanzeigen und weitere, passend zu Lage und Art des Grundstücks.'), el('button', {type: 'button', onclick: lade}, 'Auf Portalen nachsehen'));
+  return ziel;
 }
 
 /* ---------- Merkliste ---------- */

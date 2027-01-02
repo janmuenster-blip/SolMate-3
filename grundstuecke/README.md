@@ -33,6 +33,16 @@ Die Merkliste liegt in `~/.local/share/grundstuecke-app/daten.sqlite`.
 | Starkregen | kein landesweiter Dienst: nur Warnung bei Bach in der Nähe, sonst Auskunft eintragen | teilweise |
 | Altlasten, Baulasten, Grundbuch Abt. II | Auskunft der Ämter eintragen | nein |
 
+## Angebote finden
+
+- **„Inserat finden“**: Fläche aus einem Inserat eingeben, die App zeigt alle Flurstücke dieser Größe im Ausschnitt (bis 80 km²),
+  bebaut und unbebaut. So lässt sich oft klären, welches Grundstück gemeint ist, obwohl die Adresse fehlt.
+- **„Auf Portalen nachsehen“** beim ausgewählten Grundstück: fertige Suchen für ImmoScout24, Immowelt/Immonet, Kleinanzeigen,
+  ohne-makler.net, das Zwangsversteigerungsportal und eine Websuche mit Straßenname, jeweils für Grundstücke oder Häuser.
+
+Die App liest die Portale nicht selbst aus, weil deren Nutzungsbedingungen das in der Regel verbieten. Ändert ein Portal seine
+Adressen, sind sie in `grundstuecke_app/portale.py` anzupassen.
+
 ## Bewertung
 
 Jeder Punkt bekommt 0 bis 10. Die Gesamtnote ist das gewichtete Mittel der **geprüften** Punkte; offene Punkte zählen nicht

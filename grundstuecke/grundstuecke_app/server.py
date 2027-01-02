@@ -11,7 +11,7 @@ from pathlib import Path
 import aiohttp
 from aiohttp import web
 
-from . import analyse, bewertung
+from . import analyse, bewertung, portale
 from .dienste import DienstFehler, Dienste, Ebene
 from .speicher import Speicher
 
@@ -52,7 +52,22 @@ def angaben(roh) -> dict:
         raise web.HTTPBadRequest(text="Ungültige Angaben")
     out["auskunft"] = {k: v for k, v in auskunft.items()
                        if k in bewertung.ERFRAGBAR and isinstance(v, str) and v in bewertung.MANUELL}
+    roh_portale = roh.get("portale") or {}
+    if not isinstance(roh_portale, dict):
+        raise web.HTTPBadRequest(text="Ungültige Angaben")
+    out["portale"] = {k: {"stand": v["stand"], "datum": str(v.get("datum") or "")[:10]} for k, v in roh_portale.items()
+                      if k in portale.PORTALE and isinstance(v, dict) and v.get("stand") in portale.STAND}
     return out
+
+
+def ausschnitt(text: str | None) -> tuple[float, float, float, float]:
+    try:
+        w, s, o, n = (float(x) for x in (text or "").split(","))
+    except ValueError:
+        raise web.HTTPBadRequest(text="Ungültiger Ausschnitt") from None
+    if not (BW[0] <= w < o <= BW[2] and BW[1] <= s < n <= BW[3]):
+        raise web.HTTPBadRequest(text="Der Ausschnitt liegt außerhalb von Baden-Württemberg.")
+    return w, s, o, n
 
 
 def weblink(wert) -> str:
@@ -127,18 +142,42 @@ def create_app(speicher: Speicher, dienste: Dienste | None = None) -> web.Applic
 
     @routes.get("/api/luecken")
     async def luecken(request):
+        bbox = ausschnitt(request.query.get("bbox"))
         try:
-            w, s, o, n = (float(x) for x in request.query["bbox"].split(","))
             lo, hi = float(request.query.get("min", 250)), float(request.query.get("max", 2000))
-        except (KeyError, ValueError):
-            raise web.HTTPBadRequest(text="Ungültiger Ausschnitt") from None
-        if not (BW[0] <= w < o <= BW[2] and BW[1] <= s < n <= BW[3]):
-            raise web.HTTPBadRequest(text="Der Ausschnitt liegt außerhalb von Baden-Württemberg.")
+        except ValueError:
+            raise web.HTTPBadRequest(text="Ungültige Fläche") from None
         try:
-            daten = await analyse.luecken(ctx["d"], (w, s, o, n), min_m2=lo, max_m2=hi)
+            daten = await analyse.luecken(ctx["d"], bbox, min_m2=lo, max_m2=hi)
         except ValueError as e:
             raise web.HTTPBadRequest(text=str(e)) from None
         return web.json_response(daten)
+
+    @routes.get("/api/inserat")
+    async def inserat(request):
+        bbox = ausschnitt(request.query.get("bbox"))
+        try:
+            flaeche = float(request.query.get("flaeche", ""))
+        except ValueError:
+            flaeche = 0
+        if not 50 <= flaeche <= 100_000:
+            raise web.HTTPBadRequest(text="Bitte die Grundstücksfläche in m² eingeben (50 bis 100.000).")
+        try:
+            return web.json_response(await analyse.nach_flaeche(ctx["d"], bbox, flaeche,
+                                                                ungefaehr=request.query.get("ungefaehr") == "1"))
+        except ValueError as e:
+            raise web.HTTPBadRequest(text=str(e)) from None
+
+    @routes.get("/api/portale")
+    async def portalsuche(request):
+        lon, lat = punkt(request.query)
+        try:
+            flaeche = float(request.query.get("flaeche") or 0)
+        except ValueError:
+            raise web.HTTPBadRequest(text="Ungültige Fläche") from None
+        adresse = await ctx["d"].adresse_bei(lon, lat)
+        return web.json_response({"adresse": adresse, **{
+            art: portale.suchen(lon, lat, adresse, flaeche, haus=art == "haus") for art in ("grundstueck", "haus")}})
 
     @routes.get("/api/analyse")
     async def analysieren(request):

@@ -45,6 +45,10 @@ main{flex:1;min-height:0}main>section{height:100%}
 .felder input,.felder textarea,.felder select{margin-top:4px;color:var(--tinte);font-size:16px}
 table{width:100%;border-collapse:collapse}td,th{padding:8px 0;border-bottom:1px solid var(--linie);text-align:left;vertical-align:top}
 td.r,th.r{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;padding-left:12px}tr.summe td{font-weight:650;border-bottom:0}
+.portale{list-style:none;margin:0;padding:0}.portale li{display:grid;grid-template-columns:minmax(0,1fr) 172px;gap:12px;align-items:center;padding:10px 0;border-bottom:1px solid var(--linie)}.portale a{display:inline-block;padding:4px 0;font-weight:600}
+.umschalter{display:flex;border:1px solid var(--linie);border-radius:8px;overflow:hidden}.umschalter button{flex:1;border:0;border-radius:0}.umschalter button[aria-pressed=true]{background:var(--rot-hell);font-weight:600}
+.haken{display:flex;align-items:center;gap:10px;min-height:44px}.haken input{width:22px;min-height:22px;height:22px;margin:0}
+.treffer{width:100%;text-align:left;border-width:0 0 1px;border-radius:0;padding:10px 0;background:none}
 details summary{cursor:pointer;padding:10px 0;color:var(--rot)}
 .block{margin-top:28px}.hinweis{padding:12px;border-left:3px solid var(--pruefen);background:var(--papier)}
 .aktionen{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:16px}

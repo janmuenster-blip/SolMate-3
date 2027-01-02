@@ -16,6 +16,8 @@ LOG = logging.getLogger(__name__)
 
 NEBENGEBAEUDE = ("garage", "schuppen", "carport", "gartenhaus", "gewächshaus", "überdachung", "umformer", "wochenendhaus")
 MAX_AUSSCHNITT_KM2 = 2.5
+MAX_INSERAT_KM2 = 80
+MAX_INSERAT_TREFFER = 60
 
 
 class NichtGefunden(Exception):
@@ -201,6 +203,39 @@ async def luecken(d: Dienste, bbox, *, min_m2: float = 250, max_m2: float = 2000
             ebene.hin(Point(w, s)).union(ebene.hin(Point(o, n))), 100), anzahl=15000),
         d.lgl(ALKIS, "v_al_tatsaechliche_nutzung", bbox, anzahl=5000))
     return {"type": "FeatureCollection", "features": _luecken(ebene, flst, geb, nutzung, min_m2, max_m2)}
+
+
+async def nach_flaeche(d: Dienste, bbox, flaeche: float, *, ungefaehr: bool = False) -> dict:
+    """Flurstücke mit der Fläche aus einem Inserat, bebaut oder unbebaut – um ein Angebot auf der Karte zu finden."""
+    w, s, o, n = bbox
+    ebene = Ebene((w + o) / 2, (s + n) / 2)
+    if (o - w) * ebene.mx * (n - s) * ebene.my > MAX_INSERAT_KM2 * 1e6:
+        raise ValueError("Bitte weiter hineinzoomen, etwa auf den Stadtbezirk aus dem Inserat.")
+    spiel = max(2, flaeche * 0.03) if ungefaehr else 1
+    try:
+        flst = await d.lgl(ALKIS, "v_al_flurstueck", bbox, anzahl=1000,
+                           cql=f"amtliche_flaeche BETWEEN {flaeche - spiel:.0f} AND {flaeche + spiel:.0f}")
+    except DienstFehler as e:
+        if "zu viele" in str(e):
+            raise ValueError("Zu viele Flurstücke dieser Größe. Bitte weiter hineinzoomen.") from e
+        raise
+    passend = [f for f in flst if breite(ebene.hin(f["geom"])) >= 7]            # Wege und Streifen weglassen
+    if len(passend) > MAX_INSERAT_TREFFER:
+        raise ValueError(f"{len(passend)} Flurstücke passen. Bitte weiter hineinzoomen, etwa auf den Stadtteil.")
+
+    async def eintrag(f):
+        g, p = ebene.hin(f["geom"]), f["properties"]
+        haeuser = _hauptgebaeude(await d.lgl(ALKIS, "v_al_gebaeude", ebene.bbox(g, 0)))
+        arten = sorted({x["properties"].get("gebaeudefunktion_name") or "Gebäude" for x in haeuser
+                        if ebene.hin(x["geom"]).intersection(g).area >= 15})
+        m = f["geom"].representative_point()
+        return {"type": "Feature", "geometry": mapping(f["geom"]), "properties": {
+            "nummer": p["flurstueckstext"], "gemarkung": p["gemarkung_name"], "gemeinde": p["gemeinde_name"],
+            "flaeche": p["amtliche_flaeche"], "bebaut": bool(arten), "gebaeude": ", ".join(arten[:3]),
+            "lon": round(m.x, 6), "lat": round(m.y, 6)}}
+    features = await asyncio.gather(*(eintrag(f) for f in passend))
+    return {"type": "FeatureCollection",
+            "features": sorted(features, key=lambda x: (abs(x["properties"]["flaeche"] - flaeche), x["properties"]["nummer"]))}
 
 
 def _luecken(ebene: Ebene, flst, geb, nutzung, min_m2, max_m2) -> list[dict]:

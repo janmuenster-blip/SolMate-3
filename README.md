@@ -465,3 +465,8 @@ Zum Ausprobieren ohne Geräte: in `config.toml` `[device] mode = "simulator"` un
 ## Lizenz
 
 MIT. Das Protokoll folgt dem offiziellen [solmate-sdk](https://github.com/eet-energy/solmate-sdk) von EET (MIT).
+
+## Grundstücks-App
+
+Eigenständige App im selben Repository, unabhängig von SolMate OS: unbebaute Grundstücke in Baden-Württemberg finden,
+mit amtlichen Karten bewerten und Kosten überschlagen. Anleitung: [grundstuecke/README.md](grundstuecke/README.md).

@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Grundstücke">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>Grundstücke</title>
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/leaflet/leaflet.css">
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<header>
+  <form id="suche" role="search">
+    <input id="suchtext" type="search" placeholder="Adresse oder Ort in Baden-Württemberg" aria-label="Adresse oder Ort" autocomplete="off" enterkeyhint="search">
+    <button>Suchen</button>
+    <ul id="treffer" hidden></ul>
+  </form>
+  <nav aria-label="Ansicht">
+    <button data-tab="karte" aria-pressed="true">Karte</button>
+    <button data-tab="merkliste" aria-pressed="false">Merkliste</button>
+    <button data-tab="kommunal" aria-pressed="false">Gemeinden</button>
+  </nav>
+</header>
+<main>
+  <section id="tab-karte">
+    <div id="kartenfeld">
+      <div id="map"></div>
+      <div id="werkzeug">
+        <button id="luecken" class="haupt">Baulücken suchen</button>
+        <span id="status" role="status"></span>
+      </div>
+      <div id="legende" hidden></div>
+    </div>
+    <aside id="panel" aria-live="polite"></aside>
+  </section>
+  <section id="tab-merkliste" hidden></section>
+  <section id="tab-kommunal" hidden></section>
+</main>
+<script src="/static/leaflet/leaflet.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>

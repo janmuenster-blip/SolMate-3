@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "grundstuecke-app"
+version = "0.1.0"
+description = "Unbebaute Grundstücke in Baden-Württemberg finden, bewerten und Kosten überschlagen"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = ["aiohttp>=3.9", "shapely>=2.0"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pytest-asyncio>=0.23"]
+
+[project.scripts]
+grundstuecke-app = "grundstuecke_app.server:main"
+
+[tool.setuptools.packages.find]
+include = ["grundstuecke_app*"]
+
+[tool.setuptools.package-data]
+grundstuecke_app = ["static/*", "static/leaflet/*", "static/leaflet/images/*"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]

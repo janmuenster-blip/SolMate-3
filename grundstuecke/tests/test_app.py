@@ -1,0 +1,163 @@
+import aiohttp
+import pytest
+from aiohttp import web
+from aiohttp.test_utils import TestClient, TestServer
+from shapely.geometry import box, shape
+
+from grundstuecke_app import analyse, dienste
+from grundstuecke_app.dienste import DienstFehler, Dienste, Ebene, gml_features
+from grundstuecke_app.server import create_app
+from grundstuecke_app.speicher import Speicher
+
+E0 = Ebene(9.0, 48.6)
+
+
+def m(x0, y0, x1, y1):
+    return E0.zurueck(box(x0, y0, x1, y1))
+
+
+def flst(nr, geom, flaeche=None):
+    return {"geom": geom, "properties": {"flurstueckskennzeichen": nr, "flurstueckstext": nr, "gemarkung_name": "Test",
+            "gemeinde_name": "Test", "gemeinde_id": 8336087, "amtliche_flaeche": flaeche or round(E0.hin(geom).area)}}
+
+
+def haus(geom, name="Wohnhaus"):
+    return {"geom": geom, "properties": {"gebaeudefunktion_name": name}}
+
+
+class Falsch:
+    """Ersatz für die amtlichen Dienste."""
+    def __init__(self):
+        self.ebenen = {"v_al_flurstueck": [flst("1", m(-15, -15, 15, 15))]}
+        self.lubw_treffer, self.kaputt = {}, set()
+
+    async def lgl(self, url, typ, bbox, **kw):
+        if typ in self.kaputt:
+            raise DienstFehler("kaputt")
+        return self.ebenen.get(typ, [])
+
+    async def raumordnung(self, url, typ, bbox, anzahl=0):
+        return self.ebenen.get(typ, [])
+
+    async def lubw(self, layer, geom, *, umkreis=0):
+        t = self.lubw_treffer.get(layer, [])
+        return t(geom) if callable(t) else t
+
+
+def test_gml_achsen_und_loch():
+    text = """<wfs:FeatureCollection xmlns:wfs="http://www.opengis.net/wfs/2.0" xmlns:gml="http://www.opengis.net/gml/3.2"
+      xmlns:a="x"><wfs:member><a:fnp0><a:oa_nr_t>Wohnbaufläche (W) Bestand</a:oa_nr_t><a:geom><gml:MultiSurface><gml:surfaceMember>
+      <gml:Surface><gml:patches><gml:PolygonPatch><gml:exterior><gml:LinearRing><gml:posList>48 9 48 10 49 10 49 9 48 9</gml:posList>
+      </gml:LinearRing></gml:exterior><gml:interior><gml:LinearRing><gml:posList>48.2 9.2 48.2 9.4 48.4 9.4 48.4 9.2 48.2 9.2
+      </gml:posList></gml:LinearRing></gml:interior></gml:PolygonPatch></gml:patches></gml:Surface></gml:surfaceMember>
+      </gml:MultiSurface></a:geom></a:fnp0></wfs:member></wfs:FeatureCollection>"""
+    f, = gml_features(text)
+    assert f["properties"]["oa_nr_t"] == "Wohnbaufläche (W) Bestand"
+    assert f["geom"].bounds == (9, 48, 10, 49) and f["geom"].area == pytest.approx(0.96)
+    with pytest.raises(DienstFehler):
+        gml_features("<ExceptionReport/>")
+
+
+def test_ebene_rechnet_in_metern():
+    e = Ebene(9.0, 48.0)
+    g = e.hin(shape({"type": "LineString", "coordinates": [[9, 48], [9, 48.01], [9.01, 48.01]]}))
+    assert g.length == pytest.approx(1111.9 + 746.1, abs=3)
+    assert e.zurueck(g).coords[2] == pytest.approx((9.01, 48.01))
+
+
+def test_baulueckenfilter():
+    wohnen = [{"geom": m(-500, -500, 500, 500), "properties": {"objektname": "Wohnbaufläche"}}]
+    f = [flst("frei", m(0, 0, 25, 25)), flst("bebaut", m(30, 0, 55, 25)), flst("garage", m(60, 0, 85, 25)),
+         flst("streifen", m(0, 40, 100, 46)), flst("klein", m(0, 60, 12, 72)), flst("aussen", m(600, 0, 625, 25))]
+    g = [haus(m(35, 5, 45, 15)), haus(m(61, 1, 67, 4), "Garage")]
+    out = {x["properties"]["nummer"]: x["properties"] for x in analyse._luecken(E0, f, g, wohnen, 250, 2000)}
+    assert set(out) == {"frei", "garage"}
+    assert out["garage"]["nebengebaeude"] and not out["frei"]["nebengebaeude"]
+
+
+async def test_ausfall_wird_gemeldet_statt_gut_bewertet():
+    d = Falsch()
+    d.kaputt = {"v_versorgungslinie"}
+    r = await analyse.analysiere(d, 9.0, 48.6)
+    assert r["karten"]["strom"]["note"] is None and r["fehler"] == ["Stromleitungen"]
+    assert r["karten"]["hochwasser"]["note"] == 10 and r["karten"]["radon"]["note"] == 4
+
+
+async def test_hochwasser_nur_am_rand():
+    d = Falsch()
+    streifen = m(-15, -15, 15, -12)
+    d.lubw_treffer["wms/UIS_0100000026600003/MapServer/0"] = lambda g: [{}] if g.intersects(streifen) else []
+    r = await analyse.analysiere(d, 9.0, 48.6)
+    assert r["karten"]["hochwasser"]["note"] == 4
+    d.lubw_treffer["wms/UIS_0100000026600003/MapServer/0"] = [{}]
+    assert (await analyse.analysiere(d, 9.0, 48.6))["karten"]["hochwasser"]["grenze"] == 3
+
+
+async def test_flaechennutzungsplan_groesster_anteil_und_freileitung():
+    d = Falsch()
+    d.ebenen["fnp0"] = [{"geom": m(-15, -15, -10, 15), "properties": {"oa_nr_t": "gewerbliche Baufläche (G) Bestand"}},
+                        {"geom": m(-10, -15, 15, 15), "properties": {"oa_nr_t": "Wohnbaufläche (W) Bestand"}}]
+    d.ebenen["v_versorgungslinie"] = [{"geom": E0.zurueck(shape({"type": "LineString", "coordinates": [[75, -99], [75, 99]]})),
+                                       "properties": {"klasse": "Freileitung"}}]
+    k = (await analyse.analysiere(d, 9.0, 48.6))["karten"]
+    assert k["bebaubarkeit"]["text"].startswith("Wohnbaufläche") and k["bebaubarkeit"]["note"] == 6
+    assert k["strom"]["note"] == 4 and "60 m" in k["strom"]["text"]
+
+
+async def test_abgeschnittene_und_fehlerhafte_antworten():
+    antworten = {"text": '{"error": {"code": 400}}'}
+
+    async def handler(_):
+        return web.Response(text=antworten["text"])
+    app = web.Application()
+    app.router.add_route("*", "/q", handler)
+    async with TestServer(app) as srv, aiohttp.ClientSession() as s:
+        d, url = Dienste(s), str(srv.make_url("/q"))
+        with pytest.raises(DienstFehler):
+            await d.lgl(url, "x", (9, 48, 9.1, 48.1))
+        antworten["text"] = '{"features":[{"properties":{},"geometry":{"type":"Point","coordinates":[9,48]}}]}'
+        assert len(await d.lgl(url, "x", (9, 48, 9.1, 48.1))) == 1      # Fehler wurde nicht zwischengespeichert
+        with pytest.raises(DienstFehler, match="zu viele"):
+            await d.lgl(url, "x", (9, 48, 9.1, 48.1), anzahl=1)
+
+
+@pytest.fixture
+async def client():
+    async with TestClient(TestServer(create_app(Speicher(":memory:"), Falsch()))) as c:
+        yield c
+
+
+async def test_merken_bewerten_loeschen(client):
+    d = await (await client.get("/api/analyse?lon=9.0&lat=48.6")).json()
+    assert d["gemerkt"] is None and d["kosten"] is None and d["angaben"]["flaeche"] == 900
+    a = d["angaben"] | {"richtwert": 500, "link": "javascript:alert(1)", "auskunft": {"denkmal": "gut"}}
+    r = await client.post("/api/merkliste", json={"flurstueck": d["flurstueck"], "karten": d["karten"], "angaben": a})
+    assert r.status == 200
+    m1, = await (await client.get("/api/merkliste")).json()
+    assert m1["kosten"]["posten"][0]["betrag"] == 450_000 and m1["angaben"]["link"].startswith("https://")
+    d2 = await (await client.get("/api/analyse?lon=9.0&lat=48.6")).json()
+    assert d2["gemerkt"] == m1["id"] and d2["angaben"]["richtwert"] == 500 and d2["vorschlag"]["richtwert"] == 500
+    assert (await client.delete(f"/api/merkliste/{m1['id']}")).status == 200
+    assert await (await client.get("/api/merkliste")).json() == []
+    assert (await client.delete("/api/merkliste/99")).status == 404
+
+
+async def test_eingabepruefung(client):
+    assert (await client.get("/api/analyse?lon=13.4&lat=52.5")).status == 400
+    assert (await client.get("/api/analyse?lon=nan&lat=48")).status == 400
+    assert (await client.get("/api/analyse?lon=8.0&lat=48.0")).status == 404
+    assert (await client.get("/api/luecken?bbox=8,48,9,49")).status == 400
+    for schlecht in ({"angaben": {}}, {"karten": {"x": {}}}, {"karten": {}, "angaben": {"richtwert": "abc"}},
+                     {"karten": {}, "angaben": {"flaeche": -1}}, {"karten": {}, "angaben": {"auskunft": {"denkmal": []}, "kaufpreis": True}}):
+        assert (await client.post("/api/bewerten", json=schlecht)).status == 400
+    assert (await client.post("/api/kommunal", data="gemeinde=x")).status == 415
+
+
+async def test_kommunal_und_oberflaeche(client):
+    for status in ("beobachten", "warteliste"):
+        assert (await client.post("/api/kommunal", json={"gemeinde": "Herrenberg", "status": status})).status == 200
+    k, = await (await client.get("/api/kommunal")).json()
+    assert k["status"] == "warteliste"
+    for pfad in ("/", "/static/app.js", "/static/leaflet/leaflet.js", "/static/leaflet/images/layers.png", "/static/gemeinden.json"):
+        assert (await client.get(pfad)).status == 200
+    assert dienste.ALKIS.startswith("https://")
